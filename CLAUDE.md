@@ -1,0 +1,14 @@
+# CLAUDE.md
+
+## Programmeerregels
+
+Deze regels gelden altijd voor al het werk in dit project.
+
+1. **Rol van de coordinator.** De coordinator ontwikkelt niets zelf en zoekt alleen heel korte, snelle dingen zelf uit. Al het grotere werk gaat naar sub-agents. De coordinator blijft beschikbaar voor communicatie met Peter terwijl de sub-agents het werk uitvoeren.
+2. **Passend model per taak.** Gebruik modellen die geschikt zijn voor de taak, binnen de usage limits. Is een taak te pittig, geef hem dan aan een sub-agent met een sterker model.
+3. **Versienummer in het main menu.** In elke mod build staat het versienummer van de mod klein ergens in het main menu, zodat troubleshooting en testen makkelijk zijn.
+4. **Auto-update.** Mods en exe's die in publieke repo's worden bijgehouden, controleren bij het starten op updates en werken zichzelf bij.
+5. **Stateless repacks.** Games die naar één .exe worden gerepackt zijn stateless. Game-instellingen en andere stateful informatie worden opgeslagen in de gebruikersprofielmap onder `Documenten\My Games\`.
+6. **Moderne LAN- en Steam-communicatie.** Games worden gemoderniseerd met courante LAN- en Steam-communicatie. De interface past bij hoe het spel altijd al was, maar maakt spelen over internet via Steam makkelijk. Voor games die niet of lastig op Steam te krijgen zijn, of niet Steam-native zijn, gebruik Spacewar (AppID 480). Voeg ook een lobby-browser toe, zodat spelers makkelijk lopende games vinden.
+7. **Testruns op de achtergrond.** Testruns die de gebruiker niet betrekken draaien zelfstandig op de achtergrond: zonder geluid en zonder muis of toetsenbord te grabben, zodat de gebruiker ongestoord kan doorwerken op de ontwikkelserver.
+8. **Releases via een release-agent.** Releases worden altijd aangemaakt via een losse release-agent.

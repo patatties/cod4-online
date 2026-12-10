@@ -1,0 +1,17 @@
+# Nooit spelbestanden van Activision in deze repo
+*.dat
+*.iso
+*.iwd
+*.ff
+iw3mp.exe
+iw3sp.exe
+mss32.dll
+binkw32.dll
+miles/
+main/
+zone/
+# Build output
+build/
+out/
+*.obj
+*.pdb
