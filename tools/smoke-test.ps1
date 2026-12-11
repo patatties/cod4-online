@@ -3,11 +3,11 @@
 param([Parameter(Mandatory=$true)][string]$Exe, [string]$Map = "", [int]$Seconds = 45)
 $ErrorActionPreference = "Stop"
 $mygames = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "My Games\Call of Duty 4 - Modern Warfare"
-$gameArgs = @("+set", "r_fullscreen", "0", "+set", "r_mode", "640x480", "+set", "snd_enable", "0", "+set", "logfile", "2",
+$gameArgs = @("+set", "r_fullscreen", "0", "+set", "r_mode", "640x480", "+set", "logfile", "2",
           "+set", "com_introPlayed", "1", "+set", "vid_xpos", "40", "+set", "vid_ypos", "40")
 if ($Map) { $gameArgs += @("+map", $Map) }
-$env:COD4ONLINE_MUTE = "1"
-Start-Process -FilePath $Exe -ArgumentList $gameArgs -WindowStyle Minimized
+$env:COD4ONLINE_TESTMODE = "1"
+Start-Process -FilePath $Exe -ArgumentList $gameArgs -WindowStyle Normal
 Start-Sleep -Seconds $Seconds
 $p = Get-Process iw3mp -ErrorAction SilentlyContinue
 $running = [bool]$p

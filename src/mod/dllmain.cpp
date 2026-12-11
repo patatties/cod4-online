@@ -1,6 +1,8 @@
 // cod4-online mod DLL. The game loads it as d3d9.dll from its own folder; it forwards
 // Direct3D to the system d3d9.dll and installs the mod's hooks before the game starts.
 #include <windows.h>
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
 
 #include <string>
 
@@ -34,17 +36,61 @@ FARPROC Real(const char* name) {
     return GetProcAddress(g_realD3D9, name);
 }
 
-// Background test runs: make DirectSound unavailable so the game starts without sound.
-HRESULT WINAPI NoDirectSound(const GUID*, void** out, void*) {
-    if (out) *out = nullptr;
-    return static_cast<HRESULT>(0x88780078L);  // DSERR_NODRIVER
+// ---- test mode (COD4ONLINE_TESTMODE=1): no sound, never steal focus or the mouse ------
+decltype(&SetForegroundWindow) oSetForegroundWindow;
+decltype(&SetActiveWindow) oSetActiveWindow;
+decltype(&ClipCursor) oClipCursor;
+decltype(&SetCursorPos) oSetCursorPos;
+decltype(&ShowWindow) oShowWindow;
+BOOL WINAPI NoForeground(HWND) { return TRUE; }
+HWND WINAPI NoActivate(HWND) { return nullptr; }
+BOOL WINAPI NoClip(const RECT*) { return TRUE; }
+BOOL WINAPI NoCursorPos(int, int) { return TRUE; }
+BOOL WINAPI ShowNoActivate(HWND w, int cmd) {
+    if (cmd == SW_SHOW || cmd == SW_SHOWNORMAL || cmd == SW_RESTORE || cmd == SW_SHOWDEFAULT) cmd = SW_SHOWNOACTIVATE;
+    return oShowWindow(w, cmd);
 }
 
-void MuteSound() {
-    LoadLibraryW(L"dsound.dll");
-    MH_CreateHookApi(L"dsound", "DirectSoundCreate", reinterpret_cast<LPVOID>(&NoDirectSound), nullptr);
-    MH_CreateHookApi(L"dsound", "DirectSoundCreate8", reinterpret_cast<LPVOID>(&NoDirectSound), nullptr);
-    util::Log(L"mod", "testmodus: geluid uit");
+DWORD WINAPI MuteLoop(LPVOID) {
+    // Mute this process's audio session (the game keeps a working DirectSound device).
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (int i = 0; i < 120; ++i) {
+        Sleep(1000);
+        IMMDeviceEnumerator* en = nullptr;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                    reinterpret_cast<void**>(&en))))
+            continue;
+        IMMDevice* dev = nullptr;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) {
+            IAudioSessionManager* mgr = nullptr;
+            if (SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager), CLSCTX_ALL, nullptr,
+                                        reinterpret_cast<void**>(&mgr)))) {
+                ISimpleAudioVolume* vol = nullptr;
+                if (SUCCEEDED(mgr->GetSimpleAudioVolume(nullptr, FALSE, &vol))) {
+                    vol->SetMute(TRUE, nullptr);
+                    vol->Release();
+                }
+                mgr->Release();
+            }
+            dev->Release();
+        }
+        en->Release();
+    }
+    return 0;
+}
+
+void EnableTestMode() {
+    MH_CreateHookApi(L"user32", "SetForegroundWindow", reinterpret_cast<LPVOID>(&NoForeground),
+                     reinterpret_cast<LPVOID*>(&oSetForegroundWindow));
+    MH_CreateHookApi(L"user32", "SetActiveWindow", reinterpret_cast<LPVOID>(&NoActivate),
+                     reinterpret_cast<LPVOID*>(&oSetActiveWindow));
+    MH_CreateHookApi(L"user32", "ClipCursor", reinterpret_cast<LPVOID>(&NoClip), reinterpret_cast<LPVOID*>(&oClipCursor));
+    MH_CreateHookApi(L"user32", "SetCursorPos", reinterpret_cast<LPVOID>(&NoCursorPos),
+                     reinterpret_cast<LPVOID*>(&oSetCursorPos));
+    MH_CreateHookApi(L"user32", "ShowWindow", reinterpret_cast<LPVOID>(&ShowNoActivate),
+                     reinterpret_cast<LPVOID*>(&oShowWindow));
+    CreateThread(nullptr, 0, MuteLoop, nullptr, 0, nullptr);
+    util::Log(L"mod", "testmodus: geen geluid, geen focus of muis pakken");
 }
 
 void EarlyInit() {
@@ -62,8 +108,8 @@ void EarlyInit() {
     if (!datPath.empty()) vfs::Install(baseDir, home, datPath);
     registry::Install(home, baseDir);
     net::Install();
-    wchar_t mute[8] = {};
-    if (GetEnvironmentVariableW(L"COD4ONLINE_MUTE", mute, 8) && mute[0] == L'1') MuteSound();
+    wchar_t test[8] = {};
+    if (GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", test, 8) && test[0] == L'1') EnableTestMode();
     MH_EnableHook(MH_ALL_HOOKS);
 }
 

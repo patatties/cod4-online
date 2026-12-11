@@ -195,17 +195,20 @@ int WSAAPI hkSelect(int nfds, fd_set* readfds, fd_set* writefds, fd_set* exceptf
 
 int WSAAPI hkBind(SOCKET s, const sockaddr* addr, int namelen) {
     int r = oBind(s, addr, namelen);
-    if (r == 0 && addr && addr->sa_family == AF_INET && g_gameSocket == INVALID_SOCKET) {
-        int type = 0, tl = sizeof(type);
-        if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &tl) == 0 && type == SOCK_DGRAM) {
-            sockaddr_in local{};
-            int ll = sizeof(local);
-            if (getsockname(s, reinterpret_cast<sockaddr*>(&local), &ll) == 0) {
-                g_gameSocket = s;
-                g_gamePort = ntohs(local.sin_port);
-                util::Log(L"mod", "net: spelsocket op poort " + std::to_string(g_gamePort.load()));
-            }
-        }
+    if (r != 0 || !addr || addr->sa_family != AF_INET) return r;
+    int type = 0, tl = sizeof(type);
+    if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&type), &tl) != 0 || type != SOCK_DGRAM) return r;
+    sockaddr_in local{};
+    int ll = sizeof(local);
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&local), &ll) != 0) return r;
+    // The game's network socket is bound to an explicit port (net_port, 28960 and up);
+    // helper sockets bind to port 0. Prefer the explicit one.
+    bool explicitPort = reinterpret_cast<const sockaddr_in*>(addr)->sin_port != 0;
+    if (explicitPort || g_gameSocket == INVALID_SOCKET) {
+        g_gameSocket = s;
+        g_gamePort = ntohs(local.sin_port);
+        util::Log(L"mod", "net: spelsocket op poort " + std::to_string(g_gamePort.load()) +
+                              (explicitPort ? " (net_port)" : " (tijdelijk)"));
     }
     return r;
 }

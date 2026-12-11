@@ -41,4 +41,4 @@ endif()
 add_library(mod SHARED src/mod/dllmain.cpp src/mod/vfs.cpp src/mod/registry.cpp src/mod/overlay.cpp
             src/mod/net.cpp src/mod/steam.cpp src/mod/d3d9.def)
 set_target_properties(mod PROPERTIES OUTPUT_NAME "d3d9" PREFIX "")
-target_link_libraries(mod PRIVATE common minhook shlwapi advapi32 crypt32 ws2_32 ${STATIC_FLAGS})
+target_link_libraries(mod PRIVATE common minhook shlwapi advapi32 crypt32 ws2_32 user32 ole32 uuid ${STATIC_FLAGS})
