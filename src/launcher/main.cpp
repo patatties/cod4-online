@@ -217,6 +217,10 @@ bool RunUpdates(std::string* status) {
     if (self == update::SelfResult::Restarting) return false;
     const std::wstring datPath = DatPath();
     *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "databestand ontbreekt";
+    if (prelauncher::Cod4xEnabled()) {
+        std::string c = update::ApplyCod4x(m, myGames);
+        if (!c.empty()) *status += ", " + c;
+    }
     if (self == update::SelfResult::Failed) *status += ", launcher-update mislukt (zie logs)";
     return true;
 }
@@ -290,8 +294,21 @@ int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIn
 
     // The mod DLL (loaded by the game as d3d9.dll) reads this to find the .dat.
     const bool borderless = prelauncher::BorderlessEnabled();
+    // CoD4x: only the DLL pinned (version + SHA-256) by our release manifest is loaded.
+    std::wstring cod4xDll;
+    if (prelauncher::Cod4xEnabled()) {
+        std::string ver;
+        cod4xDll = update::VerifiedCod4x(myGames, &ver);
+        if (!cod4xDll.empty()) {
+            // CoD4x loads the real Miles sound DLL as miles32.dll next to the exe.
+            const std::wstring miles = cacheDir + L"\\miles32.dll";
+            if (!util::FileExists(miles)) CopyFileW((cacheDir + L"\\mss32.dll").c_str(), miles.c_str(), TRUE);
+            util::Log(L"launcher", "CoD4x " + ver + " wordt geladen");
+        }
+    }
     std::string ini = "dat=" + util::Narrow(datPath) + "\nhome=" + util::Narrow(myGames) +
-                      "\nlauncher_version=" + COD4ONLINE_VERSION + "\nborderless=" + (borderless ? "1" : "0") + "\n";
+                      "\nlauncher_version=" + COD4ONLINE_VERSION + "\nborderless=" + (borderless ? "1" : "0") +
+                      "\ncod4x=" + util::Narrow(cod4xDll) + "\n";
     util::WriteTextFile(cacheDir + L"\\cod4online.ini", ini);
 
     // From the server tab: join a Steam game or host (read by the mod, see src/mod/steam.cpp).

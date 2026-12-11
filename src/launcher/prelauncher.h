@@ -26,4 +26,7 @@ bool SkipRequested();
 // Borderless window instead of exclusive fullscreen (default on; My Games\launcher.ini).
 bool BorderlessEnabled();
 
+// Load the CoD4x client so CoD4x servers can be joined (default on).
+bool Cod4xEnabled();
+
 }  // namespace prelauncher
