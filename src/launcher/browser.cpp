@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <thread>
@@ -23,6 +24,18 @@ struct Job {
     UINT serverMsg, statusMsg;
     std::shared_ptr<std::atomic<bool>> cancel, running;
 };
+
+// Milliseconds with sub-tick precision (GetTickCount steps in 15.6 ms, which shows near servers as 0).
+double NowMs() {
+    static LARGE_INTEGER freq = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return f;
+    }();
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return static_cast<double>(c.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
+}
 
 uint64_t AddrKey(uint32_t ip, uint16_t port) { return (static_cast<uint64_t>(ip) << 16) | port; }
 
@@ -96,7 +109,7 @@ void RunJob(Job job) {
     };
     std::deque<Target> queue;
     std::map<uint64_t, Target> known;   // every address we will ask (dedupe)
-    std::map<uint64_t, DWORD> sentAt;   // waiting for an answer
+    std::map<uint64_t, double> sentAt;   // waiting for an answer
     std::string status;
     int masterFailures = 0;
 
@@ -172,7 +185,7 @@ void RunJob(Job job) {
             lastSend = now;
             for (int i = 0; i < 20 && !queue.empty(); ++i) {
                 const Target& t = queue.front();
-                sentAt[AddrKey(t.ip, t.port)] = GetTickCount();
+                sentAt[AddrKey(t.ip, t.port)] = NowMs();
                 SendTo(s, t.ip, t.port, kGetInfo);
                 queue.pop_front();
             }
@@ -197,7 +210,7 @@ void RunJob(Job job) {
                 delete row;
                 continue;
             }
-            row->ping = static_cast<int>(GetTickCount() - sent->second);
+            row->ping = std::max(1, static_cast<int>(NowMs() - sent->second + 0.5));
             sentAt.erase(sent);
             auto t = known.find(k);
             row->sources = t != known.end() ? t->second.sources : 0;

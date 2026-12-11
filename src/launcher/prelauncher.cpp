@@ -85,8 +85,8 @@ std::wstring KeyStatus() {
     std::string key = cdkey::Load(g->myGames);
     if (key.size() >= 4)
         return L"CD key set (ends in " + util::Widen(key.substr(key.size() - 4)) +
-               L"). Needed for internet servers; Steam and LAN work without one.";
-    return L"No CD key set. Needed for internet servers; Steam and LAN work without one.";
+               L"). Only needed for internet servers.";
+    return L"No CD key set. Only needed for internet servers; Steam and LAN work without.";
 }
 
 std::wstring Footer() {
@@ -136,7 +136,7 @@ void Paint(HWND hwnd) {
                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     DrawTextAt(dc, L"CD KEY", {S(24), S(164), S(200), S(184)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
-    DrawTextAt(dc, KeyStatus(), {S(24), S(218), client.right - S(24), S(248)}, g->fontSmall, kDim, DT_LEFT | DT_WORDBREAK);
+    DrawTextAt(dc, KeyStatus(), {S(24), S(218), client.right - S(24), S(248)}, g->fontSmall, kDim, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     DrawTextAt(dc, Footer(), {S(24), client.bottom - S(28), client.right - S(24), client.bottom - S(8)}, g->fontSmall,
                kDim, DT_LEFT | DT_SINGLELINE);
@@ -594,14 +594,20 @@ void SwitchTab(int tab) {
     AdjustWindowRect(&r, style, FALSE);
     RECT now;
     GetWindowRect(g->hwnd, &now);
-    const int w = r.right - r.left, h = r.bottom - r.top;
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    // Never taller than the screen (large scaling): the server list then gets shorter.
+    const int w = r.right - r.left, h = std::min<int>(r.bottom - r.top, work.bottom - work.top);
     int x = (now.left + now.right) / 2 - w / 2, y = (now.top + now.bottom) / 2 - h / 2;
     x = std::max<int>(work.left, std::min<int>(x, work.right - w));
     y = std::max<int>(work.top, std::min<int>(y, work.bottom - h));
     SetWindowPos(g->hwnd, nullptr, x, y, w, h, SWP_NOZORDER);
     PlaceTabs();
+    if (tab == 1) {
+        RECT c;
+        GetClientRect(g->hwnd, &c);
+        serverstab::Resize(c.right, c.bottom - S(100) - S(34));
+    }
     ShowWindow(g->page, tab == 1 ? SW_SHOW : SW_HIDE);
     InvalidateRect(g->hwnd, nullptr, TRUE);
     InvalidateRect(g->tabPlay, nullptr, FALSE);
@@ -811,7 +817,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
         theme.dpi = state.dpi;
         theme.text = state.fontText;
         theme.button = state.fontButton;
-        theme.small = state.fontSmall;
+        theme.smallFont = state.fontSmall;
         theme.bg = state.bgBrush;
         theme.edit = state.editBrush;
         serverstab::Hooks hooks;

@@ -14,7 +14,7 @@ namespace serverstab {
 
 struct Theme {
     int dpi = 96;
-    HFONT text = nullptr, button = nullptr, small = nullptr;
+    HFONT text = nullptr, button = nullptr, smallFont = nullptr;  // not "small": a macro in rpcndr.h (MSVC)
     HBRUSH bg = nullptr, edit = nullptr;
 };
 
@@ -31,6 +31,8 @@ struct Hooks {
 HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, int w, int h);
 // Size of the tab in 96-dpi units, for the window around it.
 SIZE PreferredSize();
+// The window around the tab changed size (pixels).
+void Resize(int w, int h);
 // The update check is done: start Steam and the first refresh.
 void OnReady();
 // The tab was shown (refreshes a view that was never loaded).

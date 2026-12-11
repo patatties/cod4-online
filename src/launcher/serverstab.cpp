@@ -63,6 +63,7 @@ struct Page {
     HWND hwnd = nullptr, list = nullptr, search = nullptr;
     HWND viewButtons[kViewCount] = {};
     HWND hideEmpty = nullptr, hideFull = nullptr, hidePassword = nullptr, favButton = nullptr, joinButton = nullptr;
+    HWND hostButton = nullptr, addressButton = nullptr, refreshButton = nullptr;
     std::unique_ptr<browser::Engine> engine;
     std::map<std::string, Server> rows;
     std::vector<std::string> view;  // keys shown, in order
@@ -154,7 +155,7 @@ void DrawButton(const DRAWITEMSTRUCT* di) {
             FillRect(dc, &inner, frame);
         }
         DeleteObject(frame);
-        DrawTextAt(dc, text, {box.right + S(8), r.top, r.right, r.bottom}, p->theme.small, kText,
+        DrawTextAt(dc, text, {box.right + S(8), r.top, r.right, r.bottom}, p->theme.smallFont, kText,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         return;
     }
@@ -224,11 +225,11 @@ LRESULT CALLBACK FormProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetClientRect(hwnd, &client);
         FillRect(dc, &client, p->theme.bg);
         if (!g_form->intro.empty())
-            DrawTextAt(dc, g_form->intro, {S(20), S(14), client.right - S(20), S(14) + g_form->introH}, p->theme.small,
+            DrawTextAt(dc, g_form->intro, {S(20), S(14), client.right - S(20), S(14) + g_form->introH}, p->theme.smallFont,
                        kDim, DT_LEFT | DT_WORDBREAK);
         for (const Field& f : *g_form->fields)
             if (f.kind != Field::Check)
-                DrawTextAt(dc, f.label, {S(20), f.labelY, client.right - S(20), f.labelY + S(18)}, p->theme.small,
+                DrawTextAt(dc, f.label, {S(20), f.labelY, client.right - S(20), f.labelY + S(18)}, p->theme.smallFont,
                            kAccent, DT_LEFT | DT_SINGLELINE);
         EndPaint(hwnd, &ps);
         return 0;
@@ -271,7 +272,7 @@ bool RunForm(HWND owner, const wchar_t* title, const wchar_t* okText, std::vecto
     int y = 14;
     if (!intro.empty()) {
         HDC dc = GetDC(owner);
-        SelectObject(dc, p->theme.small);
+        SelectObject(dc, p->theme.smallFont);
         RECT r{0, 0, S(width - 40), 0};
         DrawTextW(dc, intro.c_str(), -1, &r, DT_LEFT | DT_WORDBREAK | DT_CALCRECT);
         ReleaseDC(owner, dc);
@@ -562,12 +563,14 @@ void Forget(unsigned source) {
     }
 }
 
-void QuerySaved() {
+bool QuerySaved() {
     std::vector<std::string> addrs;
     for (const auto* list : {&p->favorites, &p->recent})
         for (const Saved& s : *list)
             if (s.key.rfind("steam:", 0) != 0) addrs.push_back(s.key);
-    if (!addrs.empty()) p->jobQuery = p->engine->Query(addrs);
+    if (addrs.empty()) return false;
+    p->jobQuery = p->engine->Query(addrs);
+    return true;
 }
 
 void Refresh(int v) {
@@ -592,7 +595,10 @@ void Refresh(int v) {
     case kViewFavorites:
     case kViewRecent:
         SetStatus(v, "asking servers...");
-        QuerySaved();
+        if (!QuerySaved()) {
+            SetStatus(kViewFavorites, "");
+            SetStatus(kViewRecent, "");
+        }
         steamlobby::Refresh();
         break;
     }
@@ -854,7 +860,7 @@ void PaintPage(HWND hwnd) {
     std::wstring status = W(p->status[p->current]);
     std::wstring count = std::to_wstring(p->view.size()) + L" listed";
     if (!p->ready) status = L"waiting for the update check...";
-    if (p->view.empty() && status.empty()) {
+    if (p->view.empty() && (status.empty() || status[0] == L'0')) {
         switch (p->current) {
         case kViewFavorites: status = L"No favorites yet: pick a server and click FAVORITE, or use ADDRESS."; break;
         case kViewRecent: status = L"Servers you joined from this list show up here."; break;
@@ -863,9 +869,9 @@ void PaintPage(HWND hwnd) {
         default: break;
         }
     }
-    DrawTextAt(dc, count, {S(640), S(8), client.right - S(24), S(26)}, p->theme.small, kAccent,
+    DrawTextAt(dc, count, {S(640), S(8), client.right - S(24), S(26)}, p->theme.smallFont, kAccent,
                DT_RIGHT | DT_SINGLELINE);
-    DrawTextAt(dc, status, {S(380), S(24), client.right - S(24), S(42)}, p->theme.small, kDim,
+    DrawTextAt(dc, status, {S(380), S(24), client.right - S(24), S(42)}, p->theme.smallFont, kDim,
                DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS);
     EndPaint(hwnd, &ps);
 }
@@ -1093,7 +1099,7 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
         const wchar_t* name;
         int width;
         int fmt;
-    } cols[kColCount] = {{L"★", 30, LVCFMT_CENTER},  {L"Server", 318, LVCFMT_LEFT}, {L"Map", 110, LVCFMT_LEFT},
+    } cols[kColCount] = {{L"★", 30, LVCFMT_CENTER},  {L"Server", 296, LVCFMT_LEFT}, {L"Map", 110, LVCFMT_LEFT},
                          {L"Game type", 150, LVCFMT_LEFT}, {L"Players", 70, LVCFMT_RIGHT}, {L"Ping", 60, LVCFMT_RIGHT},
                          {L"Via", 110, LVCFMT_LEFT}};
     for (int i = 0; i < kColCount; ++i) {
@@ -1108,10 +1114,10 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
 
     const int by = H96 - 54;
     p->joinButton = MakeButton(hwnd, L"JOIN", kIdJoin, 24, by, 170, 44, kPrimary);
-    MakeButton(hwnd, L"HOST", kIdHost, 204, by, 140, 44, 0);
+    p->hostButton = MakeButton(hwnd, L"HOST", kIdHost, 204, by, 140, 44, 0);
     p->favButton = MakeButton(hwnd, L"FAVORITE", kIdFavorite, 354, by, 150, 44, 0);
-    MakeButton(hwnd, L"ADDRESS...", kIdAddress, 514, by, 130, 44, 0);
-    MakeButton(hwnd, L"REFRESH", kIdRefresh, W96 - 24 - 150, by, 150, 44, 0);
+    p->addressButton = MakeButton(hwnd, L"ADDRESS...", kIdAddress, 514, by, 130, 44, 0);
+    p->refreshButton = MakeButton(hwnd, L"REFRESH", kIdRefresh, W96 - 24 - 150, by, 150, 44, 0);
 
     std::string v = IniValue("view", "internet");
     int view = kViewInternet;
@@ -1120,6 +1126,21 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
     SetTimer(hwnd, kTimerRebuild, 300, nullptr);
     ShowView(view);
     return hwnd;
+}
+
+void Resize(int w, int h) {
+    if (!p) return;
+    SetWindowPos(p->hwnd, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    const int W96 = MulDiv(w, 96, p->theme.dpi), H96 = MulDiv(h, 96, p->theme.dpi);
+    const int listTop = 86, by = H96 - 54;
+    SetWindowPos(p->list, nullptr, S(24), S(listTop), S(W96 - 48), S(by - 10 - listTop), SWP_NOZORDER | SWP_NOACTIVATE);
+    const struct {
+        HWND b;
+        int x, w;
+    } row[] = {{p->joinButton, 24, 170}, {p->hostButton, 204, 140}, {p->favButton, 354, 150},
+               {p->addressButton, 514, 130}, {p->refreshButton, W96 - 24 - 150, 150}};
+    for (const auto& r : row) SetWindowPos(r.b, nullptr, S(r.x), S(by), S(r.w), S(44), SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(p->hwnd, nullptr, TRUE);
 }
 
 void OnReady() {
