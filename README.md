@@ -60,6 +60,10 @@ oude exe op de nieuwe en geeft diens exitcode door. Een regel met de uitkomst st
 `My Games\Call of Duty 4 - Modern Warfare\logs`. De modversie staat daarna in `My Games\...\mod-version.txt`;
 de launcherversie geeft `--version`.
 
+De exe is een Windows-programma (geen consoleprogramma). Lees `--version` dus via een pipe of bestand: met
+`CreateProcess` en een pipe (zoals TwoFly), `cmd /c "... --version > versie.txt"` of in PowerShell
+`& ".\CoD4 MW 1.7.exe" --version | Out-String`. Windows PowerShell 5.1 leidt `>` en `$v = & ...` niet om voor zulke programma's.
+
 Voorbeelden:
 
 ```
