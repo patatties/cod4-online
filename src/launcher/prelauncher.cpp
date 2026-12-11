@@ -57,7 +57,8 @@ struct State {
     bool sending = false;
     HWND fb = nullptr, fbText = nullptr, fbSend = nullptr, fbLogsBox = nullptr;
     int dpi = 96;
-    HFONT fontTitle = nullptr, fontSub = nullptr, fontText = nullptr, fontButton = nullptr, fontSmall = nullptr;
+    HFONT fontTitle = nullptr, fontSub = nullptr, fontText = nullptr, fontButton = nullptr, fontSmall = nullptr,
+          fontKey = nullptr;
     HBRUSH bgBrush = nullptr, editBrush = nullptr;
     HWND hwnd = nullptr, play = nullptr, key = nullptr, skipBox = nullptr;
     int exitCode = 0;
@@ -792,6 +793,8 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     state.fontTitle = MakeFont(34, FW_HEAVY, L"Bahnschrift");
     state.fontSub = MakeFont(14, FW_SEMIBOLD, L"Bahnschrift");
     state.fontText = MakeFont(15, FW_NORMAL, L"Segoe UI");
+    // Fixed width, so the widest groups (WWWW, MWWW) fit and stay readable in every field.
+    state.fontKey = MakeFont(17, FW_SEMIBOLD, L"Consolas");
     state.fontButton = MakeFont(18, FW_BOLD, L"Bahnschrift");
     state.fontSmall = MakeFont(13, FW_NORMAL, L"Segoe UI");
     state.bgBrush = CreateSolidBrush(kBg);
@@ -828,7 +831,8 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
         HWND part = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_CENTER | ES_AUTOHSCROLL,
                                     S(24 + i * 76), S(184), S(66), S(30), hwnd,
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdKeyPart + i)), inst, nullptr);
-        SendMessageW(part, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
+        SendMessageW(part, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontKey), TRUE);
+        SendMessageW(part, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(S(2), S(2)));
         SendMessageW(part, EM_SETLIMITTEXT, 4, 0);
         g_keyProc[i] = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(part, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KeyPartProc)));
