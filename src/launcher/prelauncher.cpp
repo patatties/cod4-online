@@ -452,7 +452,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         EnableWindow(g->play, TRUE);
         InvalidateRect(hwnd, nullptr, FALSE);
         if (!g->screenshot.empty()) {
-            UpdateWindow(hwnd);
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
             SaveScreenshot(hwnd, g->screenshot);
             DestroyWindow(hwnd);
         }

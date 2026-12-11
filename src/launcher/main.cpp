@@ -202,6 +202,12 @@ std::wstring DatPath() {
 bool RunUpdates(std::string* status) {
     const std::wstring myGames = util::MyGamesDir();
     update::Manifest m;
+    // Test runs of development builds: COD4ONLINE_NOUPDATE=1 skips the launcher and mod update.
+    wchar_t flag[8] = {};
+    if (GetEnvironmentVariableW(L"COD4ONLINE_NOUPDATE", flag, 8) && flag[0] == L'1') {
+        *status = "updates overgeslagen (COD4ONLINE_NOUPDATE)";
+        return true;
+    }
     if (!update::FetchManifest(&m)) {
         *status = "offline: geen update-controle";
         return true;
