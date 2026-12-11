@@ -1,0 +1,503 @@
+// The pre-launcher: a small window in the dark, olive style of the game's menus, shown
+// before the game starts. Play, enter the CD-key, see update status and open or zip logs.
+#include "prelauncher.h"
+
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <atomic>
+#include <cstdio>
+#include <thread>
+
+#include "../common/cdkey.h"
+#include "../common/util.h"
+#include "feedback.h"
+
+namespace prelauncher {
+namespace {
+
+const wchar_t kClass[] = L"cod4online_prelauncher";
+const wchar_t kTitle[] = L"Call of Duty 4 - Modern Warfare 1.7";
+
+const COLORREF kBg = RGB(18, 20, 16);
+const COLORREF kBand = RGB(30, 33, 26);
+const COLORREF kPanel = RGB(44, 48, 38);
+const COLORREF kAccent = RGB(146, 156, 84);
+const COLORREF kAccentHi = RGB(176, 186, 110);
+const COLORREF kText = RGB(226, 222, 200);
+const COLORREF kDim = RGB(140, 140, 124);
+
+enum : int { kIdPlay = 100, kIdSaveKey, kIdLogs, kIdZip, kIdSkip, kIdKey, kIdFeedback,
+             kIdFbText, kIdFbLogs, kIdFbSend, kIdFbCancel };
+constexpr UINT kMsgUpdated = WM_APP + 1;
+constexpr UINT kMsgSent = WM_APP + 2;
+const wchar_t kFbClass[] = L"cod4online_feedback";
+
+struct State {
+    Callbacks cb;
+    std::string launcherVersion;
+    std::wstring myGames;
+    std::string updateStatus = "controleren op updates...";
+    bool updating = true;
+    bool skip = false;
+    bool fbLogs = true;
+    bool sending = false;
+    HWND fb = nullptr, fbText = nullptr, fbSend = nullptr, fbLogsBox = nullptr;
+    int dpi = 96;
+    HFONT fontTitle = nullptr, fontSub = nullptr, fontText = nullptr, fontButton = nullptr, fontSmall = nullptr;
+    HBRUSH bgBrush = nullptr, editBrush = nullptr;
+    HWND hwnd = nullptr, play = nullptr, key = nullptr, skipBox = nullptr;
+    int exitCode = 0;
+};
+State* g = nullptr;
+
+int S(int v) { return MulDiv(v, g->dpi, 96); }
+
+HFONT MakeFont(int px, int weight, const wchar_t* face) {
+    return CreateFontW(-S(px), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
+}
+
+std::wstring IniPath() { return g->myGames + L"\\launcher.ini"; }
+
+std::wstring KeyStatus() {
+    std::string key = cdkey::Load(g->myGames);
+    if (key.size() >= 4)
+        return L"CD-key ingesteld (eindigt op " + util::Widen(key.substr(key.size() - 4)) +
+               L"). Nodig voor online servers; Steam en LAN werken zonder.";
+    return L"Geen CD-key ingesteld. Nodig voor online servers; Steam en LAN werken zonder.";
+}
+
+std::wstring Footer() {
+    std::string mod = util::ReadTextFile(g->myGames + L"\\mod-version.txt");
+    while (!mod.empty() && (mod.back() == '\n' || mod.back() == '\r' || mod.back() == ' ')) mod.pop_back();
+    return L"launcher v" + util::Widen(g->launcherVersion) + L"   ·   mod " +
+           (mod.empty() ? std::wstring(L"onbekend") : L"v" + util::Widen(mod));
+}
+
+void DrawTextAt(HDC dc, const std::wstring& text, RECT r, HFONT font, COLORREF color, UINT flags) {
+    SelectObject(dc, font);
+    SetTextColor(dc, color);
+    SetBkMode(dc, TRANSPARENT);
+    DrawTextW(dc, text.c_str(), -1, &r, flags);
+}
+
+void Paint(HWND hwnd) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    FillRect(dc, &client, g->bgBrush);
+    RECT band{0, 0, client.right, S(92)};
+    HBRUSH b = CreateSolidBrush(kBand);
+    FillRect(dc, &band, b);
+    DeleteObject(b);
+    RECT line{0, S(92), client.right, S(94)};
+    b = CreateSolidBrush(kAccent);
+    FillRect(dc, &line, b);
+    DeleteObject(b);
+
+    DrawTextAt(dc, L"CALL OF DUTY 4", {S(24), S(14), client.right, S(56)}, g->fontTitle, kText, DT_LEFT | DT_SINGLELINE);
+    DrawTextAt(dc, L"MODERN WARFARE   ·   1.7   ·   cod4-online", {S(26), S(56), client.right, S(84)}, g->fontSub,
+               kAccent, DT_LEFT | DT_SINGLELINE);
+
+    DrawTextAt(dc, L"UPDATES", {S(24), S(110), S(200), S(130)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
+    DrawTextAt(dc, util::Widen(g->updateStatus), {S(24), S(128), client.right - S(24), S(150)}, g->fontText, kText,
+               DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    DrawTextAt(dc, L"CD-KEY", {S(24), S(164), S(200), S(184)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
+    DrawTextAt(dc, KeyStatus(), {S(24), S(222), client.right - S(24), S(258)}, g->fontSmall, kDim, DT_LEFT | DT_WORDBREAK);
+
+    DrawTextAt(dc, Footer(), {S(24), client.bottom - S(28), client.right - S(24), client.bottom - S(8)}, g->fontSmall,
+               kDim, DT_LEFT | DT_SINGLELINE);
+    EndPaint(hwnd, &ps);
+}
+
+void DrawButton(const DRAWITEMSTRUCT* di) {
+    wchar_t text[128];
+    GetWindowTextW(di->hwndItem, text, 128);
+    const bool disabled = di->itemState & ODS_DISABLED;
+    const bool pressed = di->itemState & ODS_SELECTED;
+    HDC dc = di->hDC;
+    RECT r = di->rcItem;
+    if (di->CtlID == kIdSkip || di->CtlID == kIdFbLogs) {
+        const bool on = di->CtlID == kIdSkip ? g->skip : g->fbLogs;
+        FillRect(dc, &r, g->bgBrush);
+        RECT box{r.left, r.top + (r.bottom - r.top - S(16)) / 2, r.left + S(16), 0};
+        box.bottom = box.top + S(16);
+        HBRUSH frame = CreateSolidBrush(kAccent);
+        FrameRect(dc, &box, frame);
+        if (on) {
+            RECT inner{box.left + S(4), box.top + S(4), box.right - S(4), box.bottom - S(4)};
+            FillRect(dc, &inner, frame);
+        }
+        DeleteObject(frame);
+        DrawTextAt(dc, text, {box.right + S(10), r.top, r.right, r.bottom}, g->fontSmall, kText,
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
+    const bool primary = di->CtlID == kIdPlay;
+    COLORREF fill = disabled ? kPanel : primary ? (pressed ? kAccentHi : kAccent) : (pressed ? kAccent : kPanel);
+    HBRUSH br = CreateSolidBrush(fill);
+    FillRect(dc, &r, br);
+    DeleteObject(br);
+    HBRUSH frame = CreateSolidBrush(disabled ? kPanel : kAccent);
+    FrameRect(dc, &r, frame);
+    DeleteObject(frame);
+    DrawTextAt(dc, text, r, primary ? g->fontButton : g->fontText,
+               disabled ? kDim : primary ? RGB(16, 18, 12) : kText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+HWND Button(HWND parent, const wchar_t* text, int id, int x, int y, int w, int h) {
+    return CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, S(x), S(y), S(w),
+                           S(h), parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+}
+
+void SaveKey() {
+    wchar_t buf[64] = {};
+    GetWindowTextW(g->key, buf, 64);
+    std::string key = cdkey::Normalise(util::Narrow(buf));
+    if (key.empty()) return;
+    if (key.size() != 20) {
+        MessageBoxW(g->hwnd, L"Een CD-key van Call of Duty 4 heeft 20 letters en cijfers (5 groepen van 4).",
+                    kTitle, MB_ICONWARNING | MB_OK);
+        return;
+    }
+    if (!cdkey::Save(g->myGames, key)) {
+        MessageBoxW(g->hwnd, L"De CD-key kan niet opgeslagen worden.", kTitle, MB_ICONERROR | MB_OK);
+        return;
+    }
+    util::Log(L"launcher", "CD-key opgeslagen via de pre-launcher");
+    SetWindowTextW(g->key, L"");
+    InvalidateRect(g->hwnd, nullptr, FALSE);
+}
+
+std::wstring LogsDir() {
+    std::wstring dir = g->myGames + L"\\logs";
+    util::CreateDirs(dir);
+    return dir;
+}
+
+void ZipLogs() {
+    PWSTR desk = nullptr;
+    std::wstring desktop;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desk))) desktop = desk;
+    CoTaskMemFree(desk);
+    if (desktop.empty()) desktop = g->myGames;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t name[64];
+    swprintf(name, 64, L"cod4-logs-%04d%02d%02d-%02d%02d.zip", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    const std::wstring zip = desktop + L"\\" + name;
+    // tar.exe ships with Windows 10 and 11 and writes zip files with -a.
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring tar = std::wstring(sys) + L"\\tar.exe";
+    std::wstring cmd = L"\"" + tar + L"\" -a -c -f \"" + zip + L"\" -C \"" + LogsDir() + L"\" .";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    DWORD code = 1;
+    if (CreateProcessW(tar.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 15000);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (code != 0 || !util::FileExists(zip)) {
+        MessageBoxW(g->hwnd, L"Het zip-bestand kon niet gemaakt worden. Gebruik 'Logs openen'.", kTitle,
+                    MB_ICONWARNING | MB_OK);
+        return;
+    }
+    util::Log(L"launcher", "logs gezipt: " + util::Narrow(zip));
+    std::wstring args = L"/select,\"" + zip + L"\"";
+    ShellExecuteW(g->hwnd, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// ---- Feedback window ---------------------------------------------------------------
+
+std::wstring KiB(uint64_t bytes) { return std::to_wstring((bytes + 1023) / 1024) + L" kB"; }
+
+void SendFeedback() {
+    int len = GetWindowTextLengthW(g->fbText);
+    std::wstring text(static_cast<size_t>(len) + 1, L'\0');
+    GetWindowTextW(g->fbText, text.data(), len + 1);
+    text.resize(static_cast<size_t>(len));
+    if (text.empty() && !g->fbLogs) {
+        MessageBoxW(g->fb, L"Schrijf eerst wat je wilt melden, of stuur de logs mee.", kTitle, MB_ICONINFORMATION);
+        return;
+    }
+    // Show exactly what leaves the computer before anything is sent.
+    std::wstring what = L"Dit wordt naar het Discord-kanaal van cod4-online gestuurd:\n\n";
+    what += text.empty() ? L"- geen bericht\n" : L"- je bericht (" + std::to_wstring(text.size()) + L" tekens)\n";
+    what += L"- launcher- en modversie\n";
+    if (g->fbLogs) {
+        auto files = feedback::LogFiles(g->myGames);
+        if (files.empty()) what += L"- logs: er zijn nog geen logs\n";
+        for (const auto& f : files) what += L"- " + f.first + L" (" + KiB(f.second) + L")\n";
+        what += L"\nLogs kunnen je Windows-gebruikersnaam, Steam-naam en IP-adressen van servers bevatten.";
+    }
+    what += L"\nJe CD-key wordt nooit meegestuurd.\n\nVersturen?";
+    if (MessageBoxW(g->fb, what.c_str(), L"Feedback versturen", MB_ICONQUESTION | MB_YESNO) != IDYES) return;
+
+    std::string message = "**Feedback** (" + util::Narrow(Footer()) + ")\n" + util::Narrow(text);
+    std::wstring zip;
+    if (g->fbLogs) {
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        zip = std::wstring(tmp) + L"cod4online-logs.zip";
+    }
+    g->sending = true;
+    SetWindowTextW(g->fbSend, L"BEZIG...");
+    EnableWindow(g->fbSend, FALSE);
+    HWND fb = g->fb;
+    std::wstring myGames = g->myGames;
+    std::thread([fb, message, zip, myGames]() {
+        auto* err = new std::string;
+        bool ok = true;
+        if (!zip.empty() && !feedback::ZipLogs(myGames, zip)) {
+            *err = "logs inpakken mislukt";
+            ok = false;
+        }
+        if (ok) ok = feedback::Send(message, zip, err);
+        if (!zip.empty()) DeleteFileW(zip.c_str());
+        if (!PostMessageW(fb, kMsgSent, ok ? 1 : 0, reinterpret_cast<LPARAM>(err))) delete err;
+    }).detach();
+}
+
+LRESULT CALLBACK FbProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT client;
+        GetClientRect(hwnd, &client);
+        FillRect(dc, &client, g->bgBrush);
+        DrawTextAt(dc, L"WAT WIL JE MELDEN?", {S(20), S(14), client.right, S(34)}, g->fontSmall, kAccent,
+                   DT_LEFT | DT_SINGLELINE);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_DRAWITEM:
+        DrawButton(reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
+        return TRUE;
+    case WM_CTLCOLOREDIT:
+        SetTextColor(reinterpret_cast<HDC>(wp), kText);
+        SetBkColor(reinterpret_cast<HDC>(wp), kPanel);
+        return reinterpret_cast<LRESULT>(g->editBrush);
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case kIdFbLogs:
+            g->fbLogs = !g->fbLogs;
+            InvalidateRect(g->fbLogsBox, nullptr, FALSE);
+            return 0;
+        case kIdFbSend:
+            if (!g->sending) SendFeedback();
+            return 0;
+        case kIdFbCancel:
+            if (!g->sending) DestroyWindow(hwnd);
+            return 0;
+        }
+        break;
+    case kMsgSent: {
+        auto* err = reinterpret_cast<std::string*>(lp);
+        g->sending = false;
+        if (wp) {
+            MessageBoxW(hwnd, L"Bedankt! Je feedback is verstuurd.", kTitle, MB_ICONINFORMATION);
+            DestroyWindow(hwnd);
+        } else {
+            MessageBoxW(hwnd, (L"Versturen is niet gelukt: " + util::Widen(*err)).c_str(), kTitle, MB_ICONWARNING);
+            SetWindowTextW(g->fbSend, L"VERSTUREN");
+            EnableWindow(g->fbSend, TRUE);
+        }
+        delete err;
+        return 0;
+    }
+    case WM_CLOSE:
+        if (g->sending) return 0;
+        break;
+    case WM_DESTROY:
+        g->fb = nullptr;
+        EnableWindow(g->hwnd, TRUE);
+        SetForegroundWindow(g->hwnd);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void OpenFeedback() {
+    if (g->fb) return;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    RECT r{0, 0, S(480), S(330)};
+    AdjustWindowRect(&r, style, FALSE);
+    RECT owner;
+    GetWindowRect(g->hwnd, &owner);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    g->fb = CreateWindowExW(0, kFbClass, L"Feedback sturen", style, owner.left + (owner.right - owner.left - w) / 2,
+                            owner.top + (owner.bottom - owner.top - h) / 2, w, h, g->hwnd, nullptr, inst, nullptr);
+    g->fbText = CreateWindowExW(0, L"EDIT", L"",
+                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN |
+                                    ES_AUTOVSCROLL,
+                                S(20), S(38), S(440), S(170), g->fb, reinterpret_cast<HMENU>(kIdFbText), inst, nullptr);
+    SendMessageW(g->fbText, WM_SETFONT, reinterpret_cast<WPARAM>(g->fontText), TRUE);
+    SendMessageW(g->fbText, EM_SETLIMITTEXT, 1800, 0);
+    g->fbLogsBox = Button(g->fb, L"Logs meesturen (zie welke bestanden voordat het verstuurd wordt)", kIdFbLogs, 20,
+                          218, 440, 24);
+    g->fbSend = Button(g->fb, L"VERSTUREN", kIdFbSend, 20, 262, 210, 46);
+    Button(g->fb, L"ANNULEREN", kIdFbCancel, 250, 262, 210, 46);
+    EnableWindow(g->hwnd, FALSE);
+    ShowWindow(g->fb, SW_SHOWNORMAL);
+    SetFocus(g->fbText);
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_PAINT:
+        Paint(hwnd);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_DRAWITEM:
+        DrawButton(reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
+        return TRUE;
+    case WM_CTLCOLOREDIT:
+        SetTextColor(reinterpret_cast<HDC>(wp), kText);
+        SetBkColor(reinterpret_cast<HDC>(wp), kPanel);
+        return reinterpret_cast<LRESULT>(g->editBrush);
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case kIdPlay:
+            if (!g->updating && g->cb.play() == 0) DestroyWindow(hwnd);
+            return 0;
+        case kIdSaveKey:
+            SaveKey();
+            return 0;
+        case kIdLogs:
+            ShellExecuteW(hwnd, L"open", LogsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        case kIdZip:
+            ZipLogs();
+            return 0;
+        case kIdFeedback:
+            OpenFeedback();
+            return 0;
+        case kIdSkip:
+            g->skip = !g->skip;
+            util::WriteTextFile(IniPath(), g->skip ? "skip_prelauncher=1\n" : "skip_prelauncher=0\n");
+            InvalidateRect(g->skipBox, nullptr, FALSE);
+            return 0;
+        }
+        break;
+    case kMsgUpdated: {
+        auto* status = reinterpret_cast<std::string*>(lp);
+        g->updateStatus = *status;
+        delete status;
+        if (wp == 0) {  // a new launcher is starting
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        g->updating = false;
+        SetWindowTextW(g->play, L"SPELEN");
+        EnableWindow(g->play, TRUE);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+}  // namespace
+
+bool SkipRequested() {
+    return util::IniGet(util::ReadTextFile(util::MyGamesDir() + L"\\launcher.ini"), "skip_prelauncher") == "1";
+}
+
+int Run(const Callbacks& cb, const char* launcherVersion) {
+    State state;
+    g = &state;
+    state.cb = cb;
+    state.launcherVersion = launcherVersion;
+    state.myGames = util::MyGamesDir();
+    state.skip = SkipRequested();
+    HDC screen = GetDC(nullptr);
+    state.dpi = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(nullptr, screen);
+    state.fontTitle = MakeFont(34, FW_HEAVY, L"Bahnschrift");
+    state.fontSub = MakeFont(14, FW_SEMIBOLD, L"Bahnschrift");
+    state.fontText = MakeFont(15, FW_NORMAL, L"Segoe UI");
+    state.fontButton = MakeFont(18, FW_BOLD, L"Bahnschrift");
+    state.fontSmall = MakeFont(13, FW_NORMAL, L"Segoe UI");
+    state.bgBrush = CreateSolidBrush(kBg);
+    state.editBrush = CreateSolidBrush(kPanel);
+
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = state.bgBrush;
+    wc.lpszClassName = kClass;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) {
+        // The game icon is added by --brand as the first icon group, whatever its id.
+        wc.hIcon = ExtractIconW(inst, util::ModulePath(nullptr).c_str(), 0);
+    }
+    RegisterClassExW(&wc);
+    wc.lpfnWndProc = FbProc;
+    wc.lpszClassName = kFbClass;
+    RegisterClassExW(&wc);
+
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT r{0, 0, S(560), S(420)};
+    AdjustWindowRect(&r, style, FALSE);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    HWND hwnd = CreateWindowExW(0, kClass, kTitle, style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
+                                (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    state.hwnd = hwnd;
+
+    state.key = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_AUTOHSCROLL,
+                                S(24), S(184), S(330), S(30), hwnd, reinterpret_cast<HMENU>(kIdKey), inst, nullptr);
+    SendMessageW(state.key, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
+    SendMessageW(state.key, EM_SETLIMITTEXT, 29, 0);
+    Button(hwnd, L"CD-KEY OPSLAAN", kIdSaveKey, 366, 184, 170, 30);
+    state.skipBox = Button(hwnd, L"Dit venster voortaan overslaan (houd Shift ingedrukt om het weer te zien)", kIdSkip,
+                           24, 268, 512, 24);
+    state.play = Button(hwnd, L"UPDATES...", kIdPlay, 24, 316, 176, 48);
+    EnableWindow(state.play, FALSE);
+    Button(hwnd, L"LOGS OPENEN", kIdLogs, 210, 316, 104, 48);
+    Button(hwnd, L"LOGS ZIPPEN", kIdZip, 324, 316, 104, 48);
+    Button(hwnd, L"FEEDBACK", kIdFeedback, 438, 316, 98, 48);
+
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+
+    std::thread worker([hwnd, updates = cb.updates]() {
+        auto* status = new std::string;
+        bool keepRunning = updates(status);
+        if (!PostMessageW(hwnd, kMsgUpdated, keepRunning ? 1 : 0, reinterpret_cast<LPARAM>(status))) delete status;
+    });
+
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        HWND dlg = (g->fb && IsChild(g->fb, m.hwnd)) ? g->fb : hwnd;
+        if (!IsDialogMessageW(dlg, &m)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    worker.join();
+    for (HFONT f : {state.fontTitle, state.fontSub, state.fontText, state.fontButton, state.fontSmall}) DeleteObject(f);
+    DeleteObject(state.editBrush);
+    g = nullptr;
+    return state.exitCode;
+}
+
+}  // namespace prelauncher

@@ -3,7 +3,6 @@
 #include "registry.h"
 
 #include <windows.h>
-#include <wincrypt.h>
 
 #include <algorithm>
 #include <mutex>
@@ -11,6 +10,7 @@
 #include <vector>
 
 #include "../../third_party/minhook/include/MinHook.h"
+#include "../common/cdkey.h"
 #include "../common/util.h"
 
 namespace registry {
@@ -44,25 +44,10 @@ std::string LowerA(const char* s) {
     return out;
 }
 
-std::wstring KeyFile() { return g_home + L"\\cdkey.dat"; }
-
-std::string LoadKey() {
-    std::string blob = util::ReadTextFile(KeyFile());
-    if (blob.empty()) return {};
-    DATA_BLOB in{static_cast<DWORD>(blob.size()), reinterpret_cast<BYTE*>(blob.data())}, out{};
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
-    std::string key(reinterpret_cast<char*>(out.pbData), out.cbData);
-    LocalFree(out.pbData);
-    return key;
-}
+std::string LoadKey() { return cdkey::Load(g_home); }
 
 void SaveKey(const std::string& key) {
-    DATA_BLOB in{static_cast<DWORD>(key.size()), reinterpret_cast<BYTE*>(const_cast<char*>(key.data()))}, out{};
-    if (!CryptProtectData(&in, L"cod4-online cd-key", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
-        return;
-    util::WriteTextFile(KeyFile(), std::string(reinterpret_cast<char*>(out.pbData), out.cbData));
-    LocalFree(out.pbData);
-    util::Log(L"mod", "cd-key opgeslagen in het profiel");
+    if (cdkey::Save(g_home, key)) util::Log(L"mod", "cd-key opgeslagen in het profiel");
 }
 
 // Returns the value as raw bytes and its type, or false if the game key has no such value.

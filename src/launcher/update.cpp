@@ -1,4 +1,4 @@
-// Incremental mod updates from the GitHub releases of patatties/cod4-online.
+// Incremental mod and launcher updates from the GitHub releases of patatties/cod4-online.
 //
 // Each release carries "mod-manifest.txt" plus the mod files as assets. Only mod files
 // are ever published; game files never leave the user's own .dat.
@@ -6,6 +6,10 @@
 // mod-manifest.txt:
 //   version <x.y.z>
 //   file <sha256-hex> <size> <path-in-dat> <asset-name>
+//   launcher <x.y.z> <sha256-hex> <size> <asset-name>
+//   feedback <discord-webhook-url>          (optional, replaces the built-in one)
+//
+// The launcher asset is our own code only (no game icon); the icon is added locally.
 #include "update.h"
 
 #include <windows.h>
@@ -18,6 +22,7 @@
 
 #include "../common/dat.h"
 #include "../common/util.h"
+#include "brand.h"
 #include "pack.h"
 
 namespace update {
@@ -98,13 +103,6 @@ std::string DatEntryHash(const std::wstring& datPath, const dat::Entry& e) {
     return ok ? Sha256Hex(buf.data(), buf.size()) : std::string();
 }
 
-struct ManifestFile {
-    std::string sha256;
-    uint64_t size = 0;
-    std::string path;
-    std::string asset;
-};
-
 bool SafeAssetName(const std::string& s) {
     if (s.empty() || s.size() > 128) return false;
     for (char c : s)
@@ -114,22 +112,21 @@ bool SafeAssetName(const std::string& s) {
 
 }  // namespace
 
-void CheckAndApply(const std::wstring& datPath, const std::wstring& myGames) {
-    std::string manifest;
-    if (!HttpGet(kManifestPath, &manifest, 64 * 1024)) {
+bool FetchManifest(Manifest* m) {
+    std::string text;
+    if (!HttpGet(kManifestPath, &text, 64 * 1024)) {
         util::Log(L"update", "geen update-informatie (offline of geen release)");
-        return;
+        return false;
     }
-    std::istringstream in(manifest);
-    std::string line, version;
-    std::vector<ManifestFile> files;
+    std::istringstream in(text);
+    std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         std::istringstream ls(line);
         std::string kind;
         ls >> kind;
         if (kind == "version") {
-            ls >> version;
+            ls >> m->version;
         } else if (kind == "file") {
             ManifestFile f;
             ls >> f.sha256 >> f.size >> f.path >> f.asset;
@@ -137,35 +134,110 @@ void CheckAndApply(const std::wstring& datPath, const std::wstring& myGames) {
             // Updates may only touch mod files, never game files.
             if (f.sha256.size() == 64 && f.path.rfind("__mod__\\", 0) == 0 && f.path.find("..") == std::string::npos &&
                 SafeAssetName(f.asset))
-                files.push_back(f);
+                m->files.push_back(f);
+        } else if (kind == "feedback") {
+            ls >> m->feedbackUrl;
+        } else if (kind == "launcher") {
+            LauncherAsset l;
+            ls >> l.version >> l.sha256 >> l.size >> l.asset;
+            if (!l.version.empty() && l.sha256.size() == 64 && l.size > 0 && SafeAssetName(l.asset)) m->launcher = l;
         }
     }
+    m->ok = !m->version.empty();
+    return m->ok;
+}
+
+void CleanupOldLauncher() {
+    const std::wstring exe = util::ModulePath(nullptr);
+    DeleteFileW((exe + L".old").c_str());
+    DeleteFileW((exe + L".new").c_str());
+}
+
+SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const std::string& currentVersion) {
+    if (m.launcher.version.empty() || m.launcher.version == currentVersion) return SelfResult::NotNeeded;
+    // Development builds and a just-updated launcher never replace themselves (no update loops).
+    if (currentVersion.find("-dev") != std::string::npos) return SelfResult::NotNeeded;
+    wchar_t flag[8];
+    if (GetEnvironmentVariableW(L"COD4ONLINE_SELFUPDATED", flag, 8) ||
+        GetEnvironmentVariableW(L"COD4ONLINE_NOSELFUPDATE", flag, 8))
+        return SelfResult::NotNeeded;
+
+    const std::wstring exe = util::ModulePath(nullptr);
+    const std::wstring fresh = exe + L".new", old = exe + L".old";
+    std::string body;
+    if (!HttpGet(kAssetPrefix + util::Widen(m.launcher.asset), &body, 64 * 1024 * 1024) ||
+        body.size() != m.launcher.size || Sha256Hex(body.data(), body.size()) != m.launcher.sha256) {
+        util::Log(L"update", "launcher-download mislukt of hash klopt niet, launcher niet bijgewerkt");
+        return SelfResult::Failed;
+    }
+    if (!util::WriteTextFile(fresh, body)) {
+        util::Log(L"update", "kan de nieuwe launcher niet naast de oude zetten (map alleen-lezen?)");
+        return SelfResult::Failed;
+    }
+    // The release exe has no icon of its own: the game icon comes from the user's own iw3mp.exe.
+    if (util::FileExists(iconSource) && BrandWithIcon(iconSource, fresh) != 0)
+        util::Log(L"update", "icoon zetten mislukt, launcher werkt zonder CoD-icoon");
+    // A running exe can be renamed but not overwritten.
+    DeleteFileW(old.c_str());
+    if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        util::Log(L"update", "kan de draaiende launcher niet hernoemen, fout " + std::to_string(GetLastError()));
+        DeleteFileW(fresh.c_str());
+        return SelfResult::Failed;
+    }
+    if (!MoveFileExW(fresh.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        util::Log(L"update", "kan de nieuwe launcher niet plaatsen, oude teruggezet");
+        MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
+        return SelfResult::Failed;
+    }
+    util::Log(L"update", "launcher bijgewerkt van " + currentVersion + " naar " + m.launcher.version + ", herstart");
+    SetEnvironmentVariableW(L"COD4ONLINE_SELFUPDATED", L"1");
+    std::wstring cmd = GetCommandLineW();
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        util::Log(L"update", "herstart mislukt, fout " + std::to_string(GetLastError()));
+        return SelfResult::Failed;  // the new exe is in place and runs next time
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return SelfResult::Restarting;
+}
+
+std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::wstring& myGames) {
     dat::Index index;
-    if (!index.Load(datPath, nullptr)) return;
+    if (!index.Load(datPath, nullptr)) return "databestand niet leesbaar";
 
     const std::wstring staging = myGames + L"\\update-staging";
     util::CreateDirs(staging);
     std::vector<std::pair<std::string, std::wstring>> toAppend;
-    for (const ManifestFile& f : files) {
+    for (const ManifestFile& f : m.files) {
         const dat::Entry* e = index.Find(f.path);
         if (e && e->size == f.size && DatEntryHash(datPath, *e) == f.sha256) continue;
         std::string body;
         if (!HttpGet(kAssetPrefix + util::Widen(f.asset), &body, 64 * 1024 * 1024) || body.size() != f.size ||
             Sha256Hex(body.data(), body.size()) != f.sha256) {
             util::Log(L"update", "download mislukt of hash klopt niet: " + f.asset + ", update overgeslagen");
-            return;  // all or nothing
+            return "mod-update mislukt (zie logs)";  // all or nothing
         }
         std::wstring local = staging + L"\\" + util::Widen(f.asset);
         util::WriteTextFile(local, body);
         toAppend.emplace_back(f.path, local);
     }
     if (toAppend.empty()) {
-        util::Log(L"update", "mod is up-to-date (" + version + ")");
-        return;
+        util::WriteTextFile(myGames + L"\\mod-version.txt", m.version);
+        util::Log(L"update", "mod is up-to-date (" + m.version + ")");
+        return "mod is up-to-date";
     }
     int rc = AppendToDat(datPath, toAppend);
-    util::Log(L"update", rc == 0 ? "bijgewerkt naar " + version : "bijwerken mislukt, code " + std::to_string(rc));
     for (const auto& f : toAppend) DeleteFileW(f.second.c_str());
+    if (rc != 0) {
+        util::Log(L"update", "bijwerken mislukt, code " + std::to_string(rc));
+        return "mod-update mislukt (zie logs)";
+    }
+    util::WriteTextFile(myGames + L"\\mod-version.txt", m.version);
+    util::Log(L"update", "bijgewerkt naar " + m.version);
+    return "mod bijgewerkt naar " + m.version;
 }
 
 }  // namespace update

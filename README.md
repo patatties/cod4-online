@@ -6,12 +6,29 @@ Call of Duty 4: Modern Warfare 1.7 als **één `.exe` met één `.dat`**: dubbel
   `Documents\My Games\Call of Duty 4 - Modern Warfare`.
 - **Steam-lobby en serverbrowser** via `steam_api` met Spacewar (AppID 480), standaard via de Steam-relay (geen port forwarding).
 - **Online met CD-key** op bestaande publieke servers.
-- **Auto-update:** de exe controleert bij elke start deze repo en werkt zichzelf en de `.dat` incrementeel bij.
+- **Auto-update:** de exe controleert bij elke start de nieuwste release van deze repo. Hij werkt zichzelf bij
+  (het CoD-icoon komt er lokaal weer op) en zet nieuwe modbestanden in de `.dat`.
+- **Pre-launcher:** een klein venster met Spelen, CD-key invoeren, update-status, logs openen/zippen en
+  feedback (met logs) sturen. Overslaan kan; houd Shift ingedrukt om het weer te zien. `--play` of
+  spelargumenten (`+connect ...`) starten direct.
+- **Logs:** alles in `My Games\...\logs`, ook `console_mp.log` van de laatste sessie.
 - **Versienummer** klein in het main menu, voor troubleshooting.
 
-Deze repo bevat alleen modbestanden (mod-DLL, scripts, menu's, QoL-updates) en bouwscripts. Geen `.exe`'s en geen
-spelbestanden van Activision: iedereen bouwt zijn `.exe` en `.dat` uit zijn eigen, legaal gekochte exemplaar.
-De auto-update haalt alleen modbestanden uit deze repo.
+Deze repo bevat alleen eigen code: de launcher, de mod-DLL en bouwscripts. Geen spelbestanden van Activision: iedereen bouwt zijn `.exe` en `.dat` uit zijn eigen, legaal gekochte exemplaar.
+De auto-update haalt alleen de eigen launcher en modbestanden uit de releases van deze repo.
+
+## Releases
+
+Elke release bevat `mod-manifest.txt` plus de bestanden die erin staan:
+
+```
+version 0.1.0
+launcher 0.1.0 <sha256> <grootte> cod4-online-launcher.exe
+file <sha256> <grootte> __mod__\d3d9.dll d3d9.dll
+feedback <discord-webhook-url>        (optioneel)
+```
+
+`cod4-online-launcher.exe` is de launcher zonder icoon. Releases maakt altijd een losse release-agent.
 
 Status: in ontwikkeling (versie in `VERSION`).
 

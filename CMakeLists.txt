@@ -19,8 +19,8 @@ if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-add_library(common STATIC src/common/dat.cpp src/common/util.cpp)
-target_link_libraries(common PUBLIC shell32 ole32 uuid)
+add_library(common STATIC src/common/dat.cpp src/common/util.cpp src/common/cdkey.cpp)
+target_link_libraries(common PUBLIC shell32 ole32 uuid crypt32)
 
 add_library(minhook STATIC
   third_party/minhook/src/buffer.c
@@ -29,10 +29,10 @@ add_library(minhook STATIC
   third_party/minhook/src/hde/hde32.c)
 
 # The launcher: "CoD4 MW 1.7.exe"
-add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp src/launcher/brand.cpp
+add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp src/launcher/brand.cpp src/launcher/prelauncher.cpp src/launcher/feedback.cpp
                src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "CoD4 MW 1.7")
-target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 ${STATIC_FLAGS})
+target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 gdi32 ${STATIC_FLAGS})
 if(MINGW)
   target_link_options(launcher PRIVATE -municode)
 endif()

@@ -1,6 +1,8 @@
 // "CoD4 MW 1.7.exe": starts Call of Duty 4 1.7 multiplayer from the .dat next to it.
 //
-//   CoD4 MW 1.7.exe [game arguments]          play
+//   CoD4 MW 1.7.exe                           pre-launcher (play, CD-key, updates, logs)
+//   CoD4 MW 1.7.exe --play [game arguments]   play directly
+//   CoD4 MW 1.7.exe +<game arguments>         play directly
 //   CoD4 MW 1.7.exe --pack <install> [<mod>]  build "<exe name>.dat" from an install
 #include <windows.h>
 #include <shellapi.h>
@@ -16,7 +18,9 @@
 #include "../common/dat.h"
 #include "../common/util.h"
 #include "brand.h"
+#include "feedback.h"
 #include "pack.h"
+#include "prelauncher.h"
 #include "update.h"
 
 #ifndef COD4ONLINE_VERSION
@@ -188,21 +192,48 @@ void PrepareProfiles(const std::wstring& myGames, bool hasPunkBuster) {
     }
 }
 
-int Play(const std::vector<std::wstring>& passArgs) {
+std::wstring DatPath() {
     const std::wstring exePath = util::ModulePath(nullptr);
-    std::wstring datPath = exePath.substr(0, exePath.find_last_of(L'.')) + L".dat";
+    return exePath.substr(0, exePath.find_last_of(L'.')) + L".dat";
+}
+
+// Checks GitHub: first the launcher itself, then the mod files in the .dat.
+// Returns false when a new launcher has been started and this one must exit.
+bool RunUpdates(std::string* status) {
+    const std::wstring myGames = util::MyGamesDir();
+    update::Manifest m;
+    if (!update::FetchManifest(&m)) {
+        *status = "offline: geen update-controle";
+        return true;
+    }
+    if (!m.feedbackUrl.empty()) feedback::SetWebhookUrl(m.feedbackUrl);
+    update::SelfResult self = update::SelfUpdate(m, myGames + L"\\cache\\iw3mp.exe", COD4ONLINE_VERSION);
+    if (self == update::SelfResult::Restarting) return false;
+    const std::wstring datPath = DatPath();
+    *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "databestand ontbreekt";
+    if (self == update::SelfResult::Failed) *status += ", launcher-update mislukt (zie logs)";
+    return true;
+}
+
+// Keeps the console log of the last game session next to the other logs.
+void CollectGameLog(const std::wstring& myGames) {
+    const std::wstring src = myGames + L"\\main\\console_mp.log";
+    if (util::FileExists(src)) {
+        util::CreateDirs(myGames + L"\\logs");
+        CopyFileW(src.c_str(), (myGames + L"\\logs\\console_mp.log").c_str(), FALSE);
+    }
+}
+
+int Launch(const std::vector<std::wstring>& passArgs) {
+    std::wstring datPath = DatPath();
     const std::wstring myGames = util::MyGamesDir();
     const std::wstring cacheDir = myGames + L"\\cache";
-    util::Log(L"launcher", std::string("start, versie ") + COD4ONLINE_VERSION);
 
     if (!util::FileExists(datPath)) {
         Fail(L"Het databestand ontbreekt:\n" + datPath +
              L"\n\nZet het .dat-bestand met dezelfde naam naast de .exe.");
         return 1;
     }
-
-    // Mod updates from GitHub land in the .dat before anything is extracted.
-    update::CheckAndApply(datPath, myGames);
 
     dat::Index index;
     std::string err;
@@ -238,6 +269,10 @@ int Play(const std::vector<std::wstring>& passArgs) {
     SetEnvironmentVariableW(L"SteamGameId", L"480");
 
     std::wstring cmd = QuoteArg(gameExe);
+    bool hasLogfile = false;
+    for (const std::wstring& a : passArgs) hasLogfile |= (a == L"logfile");
+    // The game's console log (main\console_mp.log in My Games) makes troubleshooting possible.
+    if (!hasLogfile) cmd += L" +set logfile 1";
     for (const std::wstring& a : passArgs) cmd += L" " + QuoteArg(a);
 
     STARTUPINFOW si{};
@@ -306,5 +341,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         std::printf("%s\n", COD4ONLINE_VERSION);
         return 0;
     }
-    return Play(args);
+
+    util::Log(L"launcher", std::string("start, versie ") + COD4ONLINE_VERSION);
+    update::CleanupOldLauncher();
+    CollectGameLog(util::MyGamesDir());
+
+    // Game arguments (or --play) start the game directly; otherwise the pre-launcher opens,
+    // unless the user chose to skip it (holding Shift shows it anyway).
+    bool direct = !args.empty();
+    if (direct && args[0] == L"--play") args.erase(args.begin());
+    if (!direct && prelauncher::SkipRequested() && !(GetAsyncKeyState(VK_SHIFT) & 0x8000)) direct = true;
+    if (!direct) {
+        prelauncher::Callbacks cb;
+        cb.updates = RunUpdates;
+        cb.play = [&args]() { return Launch(args); };
+        return prelauncher::Run(cb, COD4ONLINE_VERSION);
+    }
+    std::string status;
+    if (!RunUpdates(&status)) return 0;
+    return Launch(args);
 }
