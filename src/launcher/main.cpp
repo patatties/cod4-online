@@ -124,6 +124,30 @@ std::wstring QuoteArg(const std::wstring& a) {
     return out + L"\"";
 }
 
+// Marks the game exe large-address-aware (4 GB instead of 2 GB of address space). Without it a
+// high resolution with anti-aliasing runs out after a few map loads or a vid_restart (vsync,
+// resolution): "DirectX didn't create a ...-byte vertex buffer: Out of video memory".
+void EnsureLargeAddressAware(const std::wstring& exe) {
+    HANDLE h = CreateFileW(exe.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;  // in use by a running game: it is patched next time
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_FILE_HEADER fh{};
+    DWORD got = 0, sig = 0;
+    if (ReadFile(h, &dos, sizeof(dos), &got, nullptr) && got == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        SetFilePointer(h, dos.e_lfanew, nullptr, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+        ReadFile(h, &sig, sizeof(sig), &got, nullptr) && sig == IMAGE_NT_SIGNATURE &&
+        ReadFile(h, &fh, sizeof(fh), &got, nullptr) && got == sizeof(fh) &&
+        !(fh.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE)) {
+        fh.Characteristics |= IMAGE_FILE_LARGE_ADDRESS_AWARE;
+        DWORD wrote = 0;
+        SetFilePointer(h, dos.e_lfanew + 4, nullptr, FILE_BEGIN);
+        if (WriteFile(h, &fh, sizeof(fh), &wrote, nullptr) && wrote == sizeof(fh))
+            util::Log(L"launcher", "iw3mp.exe gemarkeerd als large-address-aware (4 GB)");
+    }
+    CloseHandle(h);
+}
+
 bool GameRunning(const std::wstring& gameExe) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
@@ -292,6 +316,7 @@ int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIn
     }
 
     std::wstring gameExe = cacheDir + L"\\iw3mp.exe";
+    EnsureLargeAddressAware(gameExe);
     if (!GameRunning(gameExe)) {
         // Left behind when the game was closed hard; without it CoD4 does not ask for "safe mode".
         DeleteFileW((myGames + L"\\__iw3mp").c_str());

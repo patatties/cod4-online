@@ -62,10 +62,13 @@ BOOL WINAPI SetWindowPosNoActivate(HWND w, HWND after, int x, int y, int cx, int
     return oSetWindowPos(w, after, x, y, cx, cy, flags | SWP_NOACTIVATE);
 }
 
-DWORD WINAPI MuteLoop(LPVOID) {
-    // Mute this process's audio session (the game keeps a working DirectSound device).
+// Test runs mute this process's audio session (the game keeps a working DirectSound device).
+// Windows remembers that mute per exe path, so normal runs unmute it again: otherwise a game
+// started after a test run has no sound.
+DWORD WINAPI MuteLoop(LPVOID arg) {
+    const BOOL mute = arg ? TRUE : FALSE;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < (mute ? 120 : 30); ++i) {
         Sleep(1000);
         IMMDeviceEnumerator* en = nullptr;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
@@ -78,7 +81,11 @@ DWORD WINAPI MuteLoop(LPVOID) {
                                         reinterpret_cast<void**>(&mgr)))) {
                 ISimpleAudioVolume* vol = nullptr;
                 if (SUCCEEDED(mgr->GetSimpleAudioVolume(nullptr, FALSE, &vol))) {
-                    vol->SetMute(TRUE, nullptr);
+                    BOOL now = FALSE;
+                    if (mute || (SUCCEEDED(vol->GetMute(&now)) && now)) {
+                        vol->SetMute(mute, nullptr);
+                        if (!mute) util::Log(L"mod", "geluid: door een testrun gedempte sessie weer aangezet");
+                    }
                     vol->Release();
                 }
                 mgr->Release();
@@ -119,7 +126,7 @@ void EnableTestMode() {
     LockSetForegroundWindow(LSFW_LOCK);
     MH_CreateHookApi(L"user32", "CreateWindowExA", reinterpret_cast<LPVOID>(&NoActivateCreateWindowExA),
                      reinterpret_cast<LPVOID*>(&oCreateWindowExA));
-    CreateThread(nullptr, 0, MuteLoop, nullptr, 0, nullptr);
+    CreateThread(nullptr, 0, MuteLoop, reinterpret_cast<LPVOID>(1), 0, nullptr);
     util::Log(L"mod", "testmodus: geen geluid, geen focus of muis pakken");
 }
 
@@ -157,6 +164,7 @@ void EarlyInit() {
     if (util::IniGet(ini, "borderless") == "1") overlay::SetBorderless(true);
     wchar_t test[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", test, 8) && test[0] == L'1') EnableTestMode();
+    else CreateThread(nullptr, 0, MuteLoop, nullptr, 0, nullptr);
     MH_EnableHook(MH_ALL_HOOKS);
     // CoD4x takes over the game's entry point, so it must be loaded before WinMain runs.
     std::wstring cod4xDll = util::Widen(util::IniGet(ini, "cod4x"));
