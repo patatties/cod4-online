@@ -833,6 +833,10 @@ void Join(const Server& s) {
     }
     serverproto::Touch(&p->recent, {s.key, s.name, Now()}, 30);
     SaveLists();
+    // One join at a time: a second start while the first is still loading gives "already running".
+    static ULONGLONG lastJoin = 0;
+    if (lastJoin && GetTickCount64() - lastJoin < 5000) return;
+    lastJoin = GetTickCount64();
     util::Log(L"launcher", "joinen vanuit de serverlijst: " + s.key);
     Shutdown();
     if (!p->hooks.launch(args, ini)) {
@@ -1031,8 +1035,7 @@ LRESULT OnNotify(NMHDR* nm) {
         case LVN_ITEMCHANGED:
             UpdateButtons();
             return 0;
-        case NM_DBLCLK:
-        case LVN_ITEMACTIVATE:
+        case LVN_ITEMACTIVATE:  // double-click or Enter (NM_DBLCLK too would start the game twice)
             if (const Server* s = Selected()) {
                 Server copy = *s;
                 Join(copy);

@@ -51,7 +51,11 @@ launcher 0.1.0 <sha256> <grootte> cod4-online-launcher.exe
 file <sha256> <grootte> __mod__\d3d9.dll d3d9.dll
 feedback <discord-webhook-url>        (optioneel)
 cod4x 21.8 <sha256> <grootte> cod4x_021.dll /callofduty4x/CoD4x_Client_pub/releases/download/21.8/cod4x_021.dll
+cod4xfile 02a834ca1c1278ec9bd2113f402850454f5c39aa787603dc5132cbb114fda01a 550611 zone\cod4x_patchv2.ff /callofduty4x/CoD4x_Client_pub/releases/download/21.8/cod4x_patchv2.ff
+cod4xfile 8188b0bedb08aebbd51aad023ed6bb8a0e9fb996d682ae5c787407bfb66e3733 860805 main\jcod4x_00.iwd /callofduty4x/CoD4x_Client_pub/releases/download/21.8/jcod4x_00.iwd
 ```
+
+De `cod4xfile`-regels horen bij dezelfde CoD4x-release: zonder `zone\cod4x_patchv2.ff` weigeren CoD4x-servers je met "cod4x_patchv2.ff is different from server". De launcher zet ze (hash-gecontroleerd) in `My Games\...\zone` en `\main`, en de .ff ook in de CoD4x-map.
 
 `cod4-online-launcher.exe` is de launcher zonder icoon. De `cod4x`-regel zet de officiële CoD4x-client vast op versie en SHA-256; de launcher haalt hem van de CoD4x-releases zelf (wij verspreiden hem niet) en laadt hem alleen als de hash klopt. Uit te zetten in de pre-launcher. Releases maakt altijd een losse release-agent.
 
