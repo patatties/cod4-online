@@ -1071,7 +1071,7 @@ LRESULT OnNotify(NMHDR* nm) {
                 // Draw the selection ourselves, so it stays visible when a button has the focus.
                 if (ListView_GetItemState(p->list, static_cast<int>(i), LVIS_SELECTED) & LVIS_SELECTED) {
                     cd->nmcd.uItemState &= ~(CDIS_SELECTED | CDIS_FOCUS);
-                    cd->clrTextBk = kPanel;
+                    cd->clrTextBk = RGB(86, 94, 52);  // clearly olive, readable with the normal text colour
                     return CDRF_NEWFONT;
                 }
                 if (s) {
