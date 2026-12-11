@@ -19,17 +19,17 @@ De auto-update haalt alleen de eigen launcher en modbestanden uit de releases va
 
 ## Tabblad SERVERS
 
-In de pre-launcher staat naast **SPELEN** een tabblad **SERVERS**. Daar kies je een server en start het spel meteen
+In de pre-launcher staat naast **PLAY** een tabblad **SERVERS**. Daar kies je een server en start het spel meteen
 in die match; de serverbrowser van het spel zelf is niet meer nodig.
 
 - **INTERNET**: de lijst van de masterservers (Activision en CoD4x), met naam, map, speltype, spelers en ping.
 - **LAN**: servers op je lokale netwerk.
 - **STEAM**: games van andere cod4-online-spelers via Steam (Spacewar 480), en games waar je Steam-vrienden in zitten,
   ook als die alleen voor vrienden open staan. Joinen loopt via de Steam-relay, zonder port forwarding.
-- **FAVORIETEN** en **RECENT**: je eigen lijsten, ook als een server even offline is. Een Steam-host bewaar je op
-  zijn Steam-account, dus die vind je terug als hij weer host. Met **ADRES...** voeg je een server toe op ip:poort
+- **FAVORITES** en **RECENT**: je eigen lijsten, ook als een server even offline is. Een Steam-host bewaar je op
+  zijn Steam-account, dus die vind je terug als hij weer host. Met **ADDRESS...** voeg je een server toe op ip:poort
   of hostnaam (ook `connect 1.2.3.4:28960` plakken werkt).
-- **HOSTEN**: kies servernaam, map, speltype, aantal spelers, wachtwoord, hardcore en wie kan joinen (iedereen,
+- **HOST**: kies servernaam, map, speltype, aantal spelers, wachtwoord, hardcore en wie kan joinen (iedereen,
   alleen Steam-vrienden of alleen op uitnodiging). Je speelt zelf mee op je eigen server.
 - Zoeken op naam of map, lege/volle/met-wachtwoord verbergen, sorteren op elke kolom, rechtsklik voor
   joinen, favoriet en adres kopiëren.
