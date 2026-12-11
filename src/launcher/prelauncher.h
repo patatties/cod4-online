@@ -18,4 +18,7 @@ int Run(const Callbacks& cb, const char* launcherVersion);
 // The user ticked "skip this window" (stored in My Games\launcher.ini).
 bool SkipRequested();
 
+// Borderless window instead of exclusive fullscreen (default on; My Games\launcher.ini).
+bool BorderlessEnabled();
+
 }  // namespace prelauncher

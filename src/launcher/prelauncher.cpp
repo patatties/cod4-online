@@ -28,7 +28,7 @@ const COLORREF kAccentHi = RGB(176, 186, 110);
 const COLORREF kText = RGB(226, 222, 200);
 const COLORREF kDim = RGB(140, 140, 124);
 
-enum : int { kIdPlay = 100, kIdSaveKey, kIdLogs, kIdZip, kIdSkip, kIdKey, kIdFeedback,
+enum : int { kIdPlay = 100, kIdSaveKey, kIdLogs, kIdZip, kIdSkip, kIdKey, kIdFeedback, kIdBorderless,
              kIdFbText, kIdFbLogs, kIdFbSend, kIdFbCancel };
 constexpr UINT kMsgUpdated = WM_APP + 1;
 constexpr UINT kMsgSent = WM_APP + 2;
@@ -41,6 +41,8 @@ struct State {
     std::string updateStatus = "controleren op updates...";
     bool updating = true;
     bool skip = false;
+    bool borderless = true;
+    HWND borderlessBox = nullptr;
     bool fbLogs = true;
     bool testMode = false;
     std::wstring screenshot;
@@ -62,6 +64,11 @@ HFONT MakeFont(int px, int weight, const wchar_t* face) {
 }
 
 std::wstring IniPath() { return g->myGames + L"\\launcher.ini"; }
+
+void SaveSettings() {
+    util::WriteTextFile(IniPath(), std::string("skip_prelauncher=") + (g->skip ? "1" : "0") +
+                                       "\nborderless=" + (g->borderless ? "1" : "0") + "\n");
+}
 
 std::wstring KeyStatus() {
     std::string key = cdkey::Load(g->myGames);
@@ -109,7 +116,7 @@ void Paint(HWND hwnd) {
                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     DrawTextAt(dc, L"CD-KEY", {S(24), S(164), S(200), S(184)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
-    DrawTextAt(dc, KeyStatus(), {S(24), S(222), client.right - S(24), S(258)}, g->fontSmall, kDim, DT_LEFT | DT_WORDBREAK);
+    DrawTextAt(dc, KeyStatus(), {S(24), S(218), client.right - S(24), S(248)}, g->fontSmall, kDim, DT_LEFT | DT_WORDBREAK);
 
     DrawTextAt(dc, Footer(), {S(24), client.bottom - S(28), client.right - S(24), client.bottom - S(8)}, g->fontSmall,
                kDim, DT_LEFT | DT_SINGLELINE);
@@ -123,8 +130,8 @@ void DrawButton(const DRAWITEMSTRUCT* di) {
     const bool pressed = di->itemState & ODS_SELECTED;
     HDC dc = di->hDC;
     RECT r = di->rcItem;
-    if (di->CtlID == kIdSkip || di->CtlID == kIdFbLogs) {
-        const bool on = di->CtlID == kIdSkip ? g->skip : g->fbLogs;
+    if (di->CtlID == kIdSkip || di->CtlID == kIdFbLogs || di->CtlID == kIdBorderless) {
+        const bool on = di->CtlID == kIdSkip ? g->skip : di->CtlID == kIdBorderless ? g->borderless : g->fbLogs;
         FillRect(dc, &r, g->bgBrush);
         RECT box{r.left, r.top + (r.bottom - r.top - S(16)) / 2, r.left + S(16), 0};
         box.bottom = box.top + S(16);
@@ -422,8 +429,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case kIdSkip:
             g->skip = !g->skip;
-            util::WriteTextFile(IniPath(), g->skip ? "skip_prelauncher=1\n" : "skip_prelauncher=0\n");
+            SaveSettings();
             InvalidateRect(g->skipBox, nullptr, FALSE);
+            return 0;
+        case kIdBorderless:
+            g->borderless = !g->borderless;
+            SaveSettings();
+            InvalidateRect(g->borderlessBox, nullptr, FALSE);
             return 0;
         }
         break;
@@ -455,6 +467,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
+bool BorderlessEnabled() {
+    return util::IniGet(util::ReadTextFile(util::MyGamesDir() + L"\\launcher.ini"), "borderless") != "0";
+}
+
 bool SkipRequested() {
     return util::IniGet(util::ReadTextFile(util::MyGamesDir() + L"\\launcher.ini"), "skip_prelauncher") == "1";
 }
@@ -466,6 +482,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     state.launcherVersion = launcherVersion;
     state.myGames = util::MyGamesDir();
     state.skip = SkipRequested();
+    state.borderless = BorderlessEnabled();
     HDC screen = GetDC(nullptr);
     state.dpi = GetDeviceCaps(screen, LOGPIXELSY);
     ReleaseDC(nullptr, screen);
@@ -508,8 +525,10 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     SendMessageW(state.key, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
     SendMessageW(state.key, EM_SETLIMITTEXT, 29, 0);
     Button(hwnd, L"CD-KEY OPSLAAN", kIdSaveKey, 366, 184, 170, 30);
+    state.borderlessBox = Button(hwnd, L"Randloos volledig scherm (snel en veilig alt-tabben)", kIdBorderless, 24, 252,
+                                 512, 24);
     state.skipBox = Button(hwnd, L"Dit venster voortaan overslaan (houd Shift ingedrukt om het weer te zien)", kIdSkip,
-                           24, 268, 512, 24);
+                           24, 278, 512, 24);
     state.play = Button(hwnd, L"UPDATES...", kIdPlay, 24, 316, 176, 48);
     EnableWindow(state.play, FALSE);
     Button(hwnd, L"LOGS OPENEN", kIdLogs, 210, 316, 104, 48);

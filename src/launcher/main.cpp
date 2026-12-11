@@ -261,8 +261,9 @@ int Launch(const std::vector<std::wstring>& passArgs) {
     }
 
     // The mod DLL (loaded by the game as d3d9.dll) reads this to find the .dat.
+    const bool borderless = prelauncher::BorderlessEnabled();
     std::string ini = "dat=" + util::Narrow(datPath) + "\nhome=" + util::Narrow(myGames) +
-                      "\nlauncher_version=" + COD4ONLINE_VERSION + "\n";
+                      "\nlauncher_version=" + COD4ONLINE_VERSION + "\nborderless=" + (borderless ? "1" : "0") + "\n";
     util::WriteTextFile(cacheDir + L"\\cod4online.ini", ini);
 
     SetEnvironmentVariableW(L"SteamAppId", L"480");
@@ -273,6 +274,14 @@ int Launch(const std::vector<std::wstring>& passArgs) {
     for (const std::wstring& a : passArgs) hasLogfile |= (a == L"logfile");
     // The game's console log (main\console_mp.log in My Games) makes troubleshooting possible.
     if (!hasLogfile) cmd += L" +set logfile 1";
+    // Borderless: the game runs windowed at the monitor's resolution, the mod removes the frame.
+    if (borderless) {
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+        const int w = mi.rcMonitor.right - mi.rcMonitor.left, h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        cmd += L" +set r_fullscreen 0 +set r_mode " + std::to_wstring(w) + L"x" + std::to_wstring(h);
+    }
     for (const std::wstring& a : passArgs) cmd += L" " + QuoteArg(a);
 
     STARTUPINFOW si{};

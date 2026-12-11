@@ -87,16 +87,55 @@ HRESULT WINAPI hkEndScene(void* device) {
     return oEndScene(device);
 }
 
+bool g_borderless = false;
+
+// D3DPRESENT_PARAMETERS (32-bit): hDeviceWindow at 28, Windowed at 32.
+HWND PresentWindow(const void* params, HWND fallback) {
+    if (!params) return fallback;
+    HWND w = *reinterpret_cast<const HWND*>(static_cast<const char*>(params) + 28);
+    return w ? w : fallback;
+}
+bool PresentWindowed(const void* params) {
+    return params && *reinterpret_cast<const BOOL*>(static_cast<const char*>(params) + 32);
+}
+
+void ApplyBorderless(HWND wnd) {
+    if (!wnd || !IsWindow(wnd)) return;
+    LONG style = GetWindowLongA(wnd, GWL_STYLE);
+    LONG ex = GetWindowLongA(wnd, GWL_EXSTYLE);
+    LONG newStyle = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER |
+                               WS_DLGFRAME)) |
+                    WS_POPUP;
+    LONG newEx = ex & ~(WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_WINDOWEDGE);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromWindow(wnd, MONITOR_DEFAULTTOPRIMARY), &mi)) return;
+    RECT cur{};
+    GetWindowRect(wnd, &cur);
+    if (newStyle == style && newEx == ex && EqualRect(&cur, &mi.rcMonitor)) return;
+    SetWindowLongA(wnd, GWL_STYLE, newStyle);
+    SetWindowLongA(wnd, GWL_EXSTYLE, newEx);
+    SetWindowPos(wnd, nullptr, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                 mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    util::Log(L"mod", "randloos venster: " + std::to_string(mi.rcMonitor.right - mi.rcMonitor.left) + "x" +
+                          std::to_string(mi.rcMonitor.bottom - mi.rcMonitor.top));
+}
+
+HWND g_window = nullptr;
+
 HRESULT WINAPI hkReset(void* device, void* params) {
     FontCall(kFontOnLostDevice);
     HRESULT hr = oReset(device, params);
     if (SUCCEEDED(hr)) FontCall(kFontOnResetDevice);
+    if (SUCCEEDED(hr) && g_borderless && PresentWindowed(params)) ApplyBorderless(PresentWindow(params, g_window));
     return hr;
 }
 
 HRESULT WINAPI hkCreateDevice(void* d3d, UINT adapter, DWORD type, HWND wnd, DWORD flags, void* params,
                               void** device) {
     HRESULT hr = oCreateDevice(d3d, adapter, type, wnd, flags, params, device);
+    if (SUCCEEDED(hr)) g_window = PresentWindow(params, wnd);
+    if (SUCCEEDED(hr) && g_borderless && PresentWindowed(params)) ApplyBorderless(g_window);
     if (SUCCEEDED(hr) && device && *device && !g_deviceHooked) {
         g_deviceHooked = true;
         void** vt = VTable(*device);
@@ -110,6 +149,8 @@ HRESULT WINAPI hkCreateDevice(void* d3d, UINT adapter, DWORD type, HWND wnd, DWO
 }
 
 }  // namespace
+
+void SetBorderless(bool on) { g_borderless = on; }
 
 void OnDirect3DCreated(void* d3d) {
     static bool hooked = false;
