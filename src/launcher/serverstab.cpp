@@ -52,8 +52,8 @@ const char* const kViewKeys[kViewCount] = {"internet", "lan", "steam", "favorite
 
 enum : int {
     kIdView = 200,  // + view
-    kIdSearch = 220, kIdHideEmpty, kIdHideFull, kIdHidePassword, kIdList, kIdFilter = 240,  // + filter
-    kIdJoin, kIdHost, kIdFavorite, kIdAddress, kIdRefresh,
+    kIdSearch = 220, kIdHideEmpty, kIdHideFull, kIdHidePassword, kIdList, kIdFilter = 240,  // + filter (kFilterCount ids)
+    kIdJoin = 250, kIdHost, kIdFavorite, kIdAddress, kIdRefresh,
     kIdMenuJoin = 260, kIdMenuFavorite, kIdMenuCopy,
 };
 // Button flags in GWLP_USERDATA.
@@ -61,6 +61,7 @@ constexpr LONG_PTR kCheck = 1, kOn = 2, kPrimary = 4, kTab = 8;
 
 // Filters like the game's own server browser (saved in servers.ini as filter_<key>).
 enum Filter { kFilterGameType, kFilterMap, kFilterMode, kFilterPing, kFilterMods, kFilterVersion, kFilterCount };
+static_assert(kIdFilter + kFilterCount <= kIdJoin, "filter ids run into the button ids");
 struct FilterChoice {
     std::string value;
     std::wstring label;
@@ -1067,6 +1068,12 @@ LRESULT OnNotify(NMHDR* nm) {
                 const Server* s = i < p->view.size() ? Row(p->view[i]) : nullptr;
                 cd->clrTextBk = (i % 2) ? kRow : kBg;
                 cd->clrText = kText;
+                // Draw the selection ourselves, so it stays visible when a button has the focus.
+                if (ListView_GetItemState(p->list, static_cast<int>(i), LVIS_SELECTED) & LVIS_SELECTED) {
+                    cd->nmcd.uItemState &= ~(CDIS_SELECTED | CDIS_FOCUS);
+                    cd->clrTextBk = kPanel;
+                    return CDRF_NEWFONT;
+                }
                 if (s) {
                     if (!s->responded || (s->maxClients > 0 && s->clients >= s->maxClients)) cd->clrText = kDim;
                     else if (!s->friendName.empty()) cd->clrText = kFriend;
