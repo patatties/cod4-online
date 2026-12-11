@@ -862,16 +862,16 @@ void PaintPage(HWND hwnd) {
     if (!p->ready) status = L"waiting for the update check...";
     if (p->view.empty() && (status.empty() || status[0] == L'0')) {
         switch (p->current) {
-        case kViewFavorites: status = L"No favorites yet: pick a server and click FAVORITE, or use ADDRESS."; break;
-        case kViewRecent: status = L"Servers you joined from this list show up here."; break;
-        case kViewSteam: status = L"No Steam games: host one yourself, or ask a friend to host."; break;
-        case kViewLan: status = L"No servers found on your local network."; break;
+        case kViewFavorites: status = L"No favorites yet: select a server, click FAVORITE."; break;
+        case kViewRecent: status = L"Servers you join from here appear here."; break;
+        case kViewSteam: status = L"No Steam games right now: host one yourself."; break;
+        case kViewLan: status = L"No servers on your local network."; break;
         default: break;
         }
     }
-    DrawTextAt(dc, count, {S(640), S(8), client.right - S(24), S(26)}, p->theme.smallFont, kAccent,
+    DrawTextAt(dc, count, {S(18 + kViewCount * 110 + 8), S(8), client.right - S(24), S(26)}, p->theme.smallFont, kAccent,
                DT_RIGHT | DT_SINGLELINE);
-    DrawTextAt(dc, status, {S(380), S(24), client.right - S(24), S(42)}, p->theme.smallFont, kDim,
+    DrawTextAt(dc, status, {S(18 + kViewCount * 110 + 8), S(24), client.right - S(24), S(42)}, p->theme.smallFont, kDim,
                DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS);
     EndPaint(hwnd, &ps);
 }
