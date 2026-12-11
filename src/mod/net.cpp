@@ -27,6 +27,7 @@ constexpr uint32_t kVirtualMask = 0xFFFF0000u;
 
 decltype(&::sendto) oSendto;
 decltype(&::recvfrom) oRecvfrom;
+decltype(&::recvfrom) oRecvfrom1;  // wsock32 version, when it is not a forwarder
 decltype(&::select) oSelect;
 decltype(&::bind) oBind;
 decltype(&::WSAAsyncSelect) oWSAAsyncSelect;
@@ -149,6 +150,25 @@ int WSAAPI hkRecvfrom(SOCKET s, char* buf, int len, int flags, sockaddr* from, i
     return oRecvfrom(s, buf, len, flags, from, fromlen);
 }
 
+int WSAAPI hkRecvfrom1(SOCKET s, char* buf, int len, int flags, sockaddr* from, int* fromlen) {
+    Packet p;
+    if (!(flags & MSG_PEEK) && PopFor(s, &p)) {
+        int n = static_cast<int>(p.data.size());
+        if (n > len) n = len;
+        std::memcpy(buf, p.data.data(), n);
+        if (from && fromlen && *fromlen >= static_cast<int>(sizeof(sockaddr_in))) {
+            auto* in = reinterpret_cast<sockaddr_in*>(from);
+            std::memset(in, 0, sizeof(*in));
+            in->sin_family = AF_INET;
+            in->sin_addr.s_addr = htonl(p.fromIp);
+            in->sin_port = htons(p.fromPort);
+            *fromlen = sizeof(sockaddr_in);
+        }
+        return n;
+    }
+    return oRecvfrom1(s, buf, len, flags, from, fromlen);
+}
+
 int WSAAPI hkSelect(int nfds, fd_set* readfds, fd_set* writefds, fd_set* exceptfds, const timeval* timeout) {
     SOCKET gs = g_gameSocket;
     if (readfds && gs != INVALID_SOCKET && FD_ISSET(gs, readfds)) {
@@ -213,13 +233,21 @@ bool Install() {
     ok &= MH_CreateHookApi(L"ws2_32", "WSAAsyncSelect", reinterpret_cast<LPVOID>(&hkWSAAsyncSelect),
                            reinterpret_cast<LPVOID*>(&oWSAAsyncSelect)) == MH_OK;
     if (!ok) util::Log(L"mod", "net: winsock-hooks deels mislukt");
-    // iw3mp.exe imports WSOCK32; its functions normally forward to WS2_32 (and so hit these hooks).
+    // iw3mp.exe imports WSOCK32. Most of its functions forward to WS2_32 (and so hit the hooks
+    // above); recvfrom is its own function on current Windows, so it gets a hook of its own.
     HMODULE ws1 = LoadLibraryW(L"wsock32.dll");
     HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
     const char* names[] = {"sendto", "recvfrom", "select", "bind", "WSAAsyncSelect"};
     for (const char* n : names) {
-        bool same = ws1 && ws2 && GetProcAddress(ws1, n) == GetProcAddress(ws2, n);
-        if (!same) util::Log(L"mod", std::string("net: wsock32!") + n + " wordt NIET doorgestuurd naar ws2_32");
+        FARPROC a = ws1 ? GetProcAddress(ws1, n) : nullptr;
+        if (!a || a == GetProcAddress(ws2, n)) continue;
+        if (std::strcmp(n, "recvfrom") == 0) {
+            bool h = MH_CreateHook(reinterpret_cast<LPVOID>(a), reinterpret_cast<LPVOID>(&hkRecvfrom1),
+                                   reinterpret_cast<LPVOID*>(&oRecvfrom1)) == MH_OK;
+            util::Log(L"mod", std::string("net: eigen hook op wsock32!recvfrom ") + (h ? "ok" : "MISLUKT"));
+        } else {
+            util::Log(L"mod", std::string("net: wsock32!") + n + " wordt niet doorgestuurd en is niet gehookt");
+        }
     }
     return ok;
 }

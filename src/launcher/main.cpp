@@ -4,9 +4,12 @@
 //   CoD4 MW 1.7.exe --pack <install> [<mod>]  build "<exe name>.dat" from an install
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -116,6 +119,74 @@ std::wstring QuoteArg(const std::wstring& a) {
     return out + L"\"";
 }
 
+bool GameRunning(const std::wstring& gameExe) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe)) {
+        if (_wcsicmp(pe.szExeFile, L"iw3mp.exe") != 0) continue;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        if (!p) continue;
+        wchar_t path[MAX_PATH * 2];
+        DWORD n = MAX_PATH * 2;
+        if (QueryFullProcessImageNameW(p, 0, path, &n) && _wcsicmp(path, gameExe.c_str()) == 0) found = true;
+        CloseHandle(p);
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+// Makes sure every profile has PunkBuster off (PunkBuster is no longer available), and
+// creates a first profile named after the Windows user when there is none yet.
+void PrepareProfiles(const std::wstring& myGames, bool hasPunkBuster) {
+    const std::wstring profiles = myGames + L"\\players\\profiles";
+    bool any = false;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((profiles + L"\\*").c_str(), &fd);
+    std::vector<std::wstring> names;
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') names.push_back(fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    any = !names.empty();
+    if (!any) {
+        wchar_t user[64] = L"Player";
+        DWORD n = 64;
+        GetUserNameW(user, &n);
+        std::wstring name = user;
+        for (auto& c : name)
+            if (!iswalnum(c) && c != L'_' && c != L'-') c = L'_';
+        if (name.empty()) name = L"Player";
+        util::CreateDirs(profiles + L"\\" + name);
+        util::WriteTextFile(profiles + L"\\active.txt", util::Narrow(name));
+        names.push_back(name);
+        util::Log(L"launcher", "profiel aangemaakt: " + util::Narrow(name));
+    }
+    if (hasPunkBuster) return;
+    for (const std::wstring& name : names) {
+        std::wstring cfg = profiles + L"\\" + name + L"\\config_mp.cfg";
+        std::string text = util::ReadTextFile(cfg);
+        if (text.find("seta cl_punkbuster \"0\"") != std::string::npos) continue;
+        // Drop an old PunkBuster line and append ours.
+        std::string out;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t eol = text.find('\n', pos);
+            if (eol == std::string::npos) eol = text.size() - 1;
+            std::string line = text.substr(pos, eol - pos + 1);
+            if (line.find("cl_punkbuster") == std::string::npos) out += line;
+            pos = eol + 1;
+        }
+        if (!out.empty() && out.back() != '\n') out += "\r\n";
+        out += "seta cl_punkbuster \"0\"\r\n";
+        util::WriteTextFile(cfg, out);
+    }
+}
+
 int Play(const std::vector<std::wstring>& passArgs) {
     const std::wstring exePath = util::ModulePath(nullptr);
     std::wstring datPath = exePath.substr(0, exePath.find_last_of(L'.')) + L".dat";
@@ -150,6 +221,13 @@ int Play(const std::vector<std::wstring>& passArgs) {
         }
     }
 
+    std::wstring gameExe = cacheDir + L"\\iw3mp.exe";
+    if (!GameRunning(gameExe)) {
+        // Left behind when the game was closed hard; without it CoD4 does not ask for "safe mode".
+        DeleteFileW((myGames + L"\\__iw3mp").c_str());
+        PrepareProfiles(myGames, index.Find("pb\\pbcl.dll") != nullptr);
+    }
+
     // The mod DLL (loaded by the game as d3d9.dll) reads this to find the .dat.
     std::string ini = "dat=" + util::Narrow(datPath) + "\nhome=" + util::Narrow(myGames) +
                       "\nlauncher_version=" + COD4ONLINE_VERSION + "\n";
@@ -158,7 +236,6 @@ int Play(const std::vector<std::wstring>& passArgs) {
     SetEnvironmentVariableW(L"SteamAppId", L"480");
     SetEnvironmentVariableW(L"SteamGameId", L"480");
 
-    std::wstring gameExe = cacheDir + L"\\iw3mp.exe";
     std::wstring cmd = QuoteArg(gameExe);
     for (const std::wstring& a : passArgs) cmd += L" " + QuoteArg(a);
 
@@ -193,6 +270,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const std::wstring exePath = util::ModulePath(nullptr);
         std::wstring out = exePath.substr(0, exePath.find_last_of(L'.')) + L".dat";
         return PackDat(args[1], args.size() > 2 ? args[2] : L"", out);
+    }
+    if (!args.empty() && args[0] == L"--add-mod") {
+        // Adds or replaces the mod files in an existing .dat (for development builds).
+        AttachOutput();
+        if (args.size() < 2) return 2;
+        const std::wstring exePath = util::ModulePath(nullptr);
+        std::wstring datPath = exePath.substr(0, exePath.find_last_of(L'.')) + L".dat";
+        std::vector<std::pair<std::string, std::wstring>> files;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((args[1] + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                    files.emplace_back("__mod__\\" + util::Narrow(fd.cFileName), args[1] + L"\\" + fd.cFileName);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        int rc = AppendToDat(datPath, files);
+        util::Log(L"launcher", "--add-mod: " + std::to_string(files.size()) + " bestanden, code " + std::to_string(rc));
+        return rc;
     }
     if (!args.empty() && args[0] == L"--version") {
         AttachOutput();

@@ -20,7 +20,7 @@ if(MSVC)
 endif()
 
 add_library(common STATIC src/common/dat.cpp src/common/util.cpp)
-target_link_libraries(common PUBLIC shell32 ole32)
+target_link_libraries(common PUBLIC shell32 ole32 uuid)
 
 add_library(minhook STATIC
   third_party/minhook/src/buffer.c
@@ -32,7 +32,7 @@ add_library(minhook STATIC
 add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp
                src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "CoD4 MW 1.7")
-target_link_libraries(launcher PRIVATE common winhttp bcrypt ${STATIC_FLAGS})
+target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 ${STATIC_FLAGS})
 if(MINGW)
   target_link_options(launcher PRIVATE -municode)
 endif()

@@ -146,6 +146,7 @@ int PackDat(const std::wstring& installDir, const std::wstring& modDir, const st
         std::fprintf(stderr, "\nKan %ls niet plaatsen.\n", outPath.c_str());
         return 5;
     }
+    util::Log(L"launcher", "--pack klaar: " + std::to_string(entries.size()) + " bestanden");
     std::printf("\nKlaar: %zu bestanden, %.2f GB -> %ls\n", entries.size(), (pos + index.size()) / 1073741824.0,
                 outPath.c_str());
     return 0;

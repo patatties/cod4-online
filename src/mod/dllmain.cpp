@@ -34,6 +34,19 @@ FARPROC Real(const char* name) {
     return GetProcAddress(g_realD3D9, name);
 }
 
+// Background test runs: make DirectSound unavailable so the game starts without sound.
+HRESULT WINAPI NoDirectSound(const GUID*, void** out, void*) {
+    if (out) *out = nullptr;
+    return static_cast<HRESULT>(0x88780078L);  // DSERR_NODRIVER
+}
+
+void MuteSound() {
+    LoadLibraryW(L"dsound.dll");
+    MH_CreateHookApi(L"dsound", "DirectSoundCreate", reinterpret_cast<LPVOID>(&NoDirectSound), nullptr);
+    MH_CreateHookApi(L"dsound", "DirectSoundCreate8", reinterpret_cast<LPVOID>(&NoDirectSound), nullptr);
+    util::Log(L"mod", "testmodus: geluid uit");
+}
+
 void EarlyInit() {
     std::wstring baseDir = util::ModuleDir(g_self);
     std::string ini = util::ReadTextFile(baseDir + L"\\cod4online.ini");
@@ -49,6 +62,8 @@ void EarlyInit() {
     if (!datPath.empty()) vfs::Install(baseDir, home, datPath);
     registry::Install(home, baseDir);
     net::Install();
+    wchar_t mute[8] = {};
+    if (GetEnvironmentVariableW(L"COD4ONLINE_MUTE", mute, 8) && mute[0] == L'1') MuteSound();
     MH_EnableHook(MH_ALL_HOOKS);
 }
 
