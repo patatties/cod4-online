@@ -80,7 +80,8 @@ int __cdecl EntryPoint() {
     ExitThread(0);
 }
 
-// CoD4x's DllMain normally redirects iw3mp's entry (0x67493C) and WinMain call (0x6748CE)
+// CoD4x's DllMain only redirects iw3mp's entry (0x67493C) when its own loader prepared the
+// process; otherwise do the same here: entry and WinMain call (0x6748CE)
 // to itself. When it did not, do the same here with its exported WinMain.
 void EnsureTakeover(HMODULE m) {
     const uintptr_t kEntryJmp = 0x67493C, kWinMainCall = 0x6748CE;
@@ -88,11 +89,14 @@ void EnsureTakeover(HMODULE m) {
                           " 0x6748CE=" + Hex(kWinMainCall, 5));
     g_winMain = reinterpret_cast<WinMainFn>(GetProcAddress(m, "WinMain@16"));
     if (!g_winMain) g_winMain = reinterpret_cast<WinMainFn>(GetProcAddress(m, "_WinMain@16"));
-    if (Hex(kEntryJmp, 1) != "E9" || Hex(kWinMainCall, 1) != "E8") {
+    // 1.7.568: 0x67493C is the entry's call to __security_init_cookie (E8), which CoD4x
+    // overwrites with its jump (E9 once taken over); 0x6748CE calls the game's WinMain.
+    const std::string entry = Hex(kEntryJmp, 1);
+    if ((entry != "E8" && entry != "E9") || Hex(kWinMainCall, 1) != "E8") {
         util::Log(L"mod", "cod4x: onverwachte code bij het startpunt, CoD4x niet actief");
         return;
     }
-    if (FromCod4x(reinterpret_cast<void*>(RelTarget(kEntryJmp)))) {
+    if (entry == "E9" && FromCod4x(reinterpret_cast<void*>(RelTarget(kEntryJmp)))) {
         g_active = true;
         util::Log(L"mod", "cod4x: startpunt al door CoD4x overgenomen");
         return;
