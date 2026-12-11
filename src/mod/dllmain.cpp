@@ -10,6 +10,7 @@
 #include "../common/util.h"
 #include "net.h"
 #include "overlay.h"
+#include "patches.h"
 #include "registry.h"
 #include "steam.h"
 #include "version.h"
@@ -79,6 +80,16 @@ DWORD WINAPI MuteLoop(LPVOID) {
     return 0;
 }
 
+decltype(&CreateWindowExA) oCreateWindowExA;
+HWND WINAPI NoActivateCreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR name, DWORD style, int x, int y, int w, int h,
+                                      HWND parent, HMENU menu, HINSTANCE inst, LPVOID param) {
+    bool visible = (style & WS_VISIBLE) && !parent;
+    HWND wnd = oCreateWindowExA(ex, cls, name, visible ? (style & ~WS_VISIBLE) : style, x, y, w, h, parent, menu, inst,
+                                param);
+    if (wnd && visible) oShowWindow(wnd, SW_SHOWNOACTIVATE);
+    return wnd;
+}
+
 void EnableTestMode() {
     MH_CreateHookApi(L"user32", "SetForegroundWindow", reinterpret_cast<LPVOID>(&NoForeground),
                      reinterpret_cast<LPVOID*>(&oSetForegroundWindow));
@@ -89,8 +100,20 @@ void EnableTestMode() {
                      reinterpret_cast<LPVOID*>(&oSetCursorPos));
     MH_CreateHookApi(L"user32", "ShowWindow", reinterpret_cast<LPVOID>(&ShowNoActivate),
                      reinterpret_cast<LPVOID*>(&oShowWindow));
+    MH_CreateHookApi(L"user32", "CreateWindowExA", reinterpret_cast<LPVOID>(&NoActivateCreateWindowExA),
+                     reinterpret_cast<LPVOID*>(&oCreateWindowExA));
     CreateThread(nullptr, 0, MuteLoop, nullptr, 0, nullptr);
     util::Log(L"mod", "testmodus: geen geluid, geen focus of muis pakken");
+}
+
+// The patches only apply to iw3mp.exe loaded at its fixed base with readable code there.
+bool IsIw3mp() {
+    std::wstring exe = util::ModulePath(nullptr);
+    std::wstring name = exe.substr(exe.find_last_of(L'\\') + 1);
+    if (_wcsicmp(name.c_str(), L"iw3mp.exe") != 0) return false;
+    if (reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) != 0x400000) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    return VirtualQuery(reinterpret_cast<void*>(0x5776C1), &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT;
 }
 
 void EarlyInit() {
@@ -108,6 +131,7 @@ void EarlyInit() {
     if (!datPath.empty()) vfs::Install(baseDir, home, datPath);
     registry::Install(home, baseDir);
     net::Install();
+    if (IsIw3mp()) patches::Apply();
     wchar_t test[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", test, 8) && test[0] == L'1') EnableTestMode();
     MH_EnableHook(MH_ALL_HOOKS);
