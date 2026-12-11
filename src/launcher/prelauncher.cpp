@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cwctype>
 #include <thread>
 
 #include "../common/cdkey.h"
