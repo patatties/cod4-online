@@ -234,14 +234,18 @@ bool FileHasHash(const std::wstring& path, uint64_t size, const std::string& sha
     return have.size() == size && Sha256Hex(have.data(), have.size()) == sha;
 }
 
-// The game finds zone\ and main\ files in My Games (the mod's home folder); CoD4x also looks in its
-// own folder (LocalAppData, moved to My Games\cod4x\CallofDuty4MW), so the .ff goes there too.
+// CoD4x's own folder (LocalAppData, moved to My Games\cod4x\CallofDuty4MW) gets every file; the .ff also
+// goes to My Games\zone, where the game itself looks for zones.
 bool ApplyCod4xFiles(const Manifest& m, const std::wstring& myGames) {
     bool ok = true;
     for (const Cod4xFile& f : m.cod4xFiles) {
         const std::wstring rel = util::Widen(f.dir) + L"\\" + util::Widen(f.name);
-        std::vector<std::wstring> targets = {myGames + L"\\" + rel};
-        if (f.dir == "zone") targets.push_back(myGames + L"\\cod4x\\CallofDuty4MW\\" + rel);
+        // CoD4x only accepts its jcod4x_*.iwd from fs_savepath (its own folder); one in My Games\main
+        // is "invalid" and breaks the game (missing radar images), so an old copy there is removed.
+        const std::wstring own = myGames + L"\\cod4x\\CallofDuty4MW\\" + rel;
+        std::vector<std::wstring> targets = {own};
+        if (f.dir == "zone") targets.push_back(myGames + L"\\" + rel);
+        else if (FileHasHash(myGames + L"\\" + rel, f.size, f.sha256)) DeleteFileW((myGames + L"\\" + rel).c_str());
         bool current = true;
         for (const auto& t : targets) current = current && FileHasHash(t, f.size, f.sha256);
         if (current) continue;
