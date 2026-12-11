@@ -80,9 +80,9 @@ int __cdecl EntryPoint() {
     ExitThread(0);
 }
 
-// CoD4x's DllMain only redirects iw3mp's entry (0x67493C) when its own loader prepared the
-// process; otherwise do the same here: entry and WinMain call (0x6748CE)
-// to itself. When it did not, do the same here with its exported WinMain.
+// CoD4x's DllMain only redirects iw3mp's entry (0x67493C) and WinMain call (0x6748CE) to
+// itself when its own loader prepared the process. Otherwise do the same here, with its
+// exported WinMain.
 void EnsureTakeover(HMODULE m) {
     const uintptr_t kEntryJmp = 0x67493C, kWinMainCall = 0x6748CE;
     util::Log(L"mod", "cod4x: bytes 0x690429=" + Hex(0x690429, 4) + " 0x67493C=" + Hex(kEntryJmp, 5) +
