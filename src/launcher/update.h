@@ -56,8 +56,10 @@ bool FetchManifest(Manifest* m);
 enum class SelfResult { NotNeeded, Restarting, Failed };
 
 // Replaces this exe with the release's launcher when its version differs, gives it the icon of
-// iconSource and starts it with the same command line. Restarting means: exit now.
-SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const std::string& currentVersion);
+// iconSource and starts it with the same command line. Restarting means: exit now. With
+// restarted set, it receives the new launcher's process handle (the caller closes it).
+SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const std::string& currentVersion,
+                      void** restarted = nullptr);
 
 // Removes "<exe>.old" left by a self-update.
 void CleanupOldLauncher();
