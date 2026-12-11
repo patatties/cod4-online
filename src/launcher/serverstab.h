@@ -33,6 +33,9 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
 SIZE PreferredSize();
 // The window around the tab changed size (pixels).
 void Resize(int w, int h);
+// Size of the window on the SERVERS tab (96-dpi client size) from servers.ini; false when none was saved.
+bool SavedWindow(int* w, int* h, bool* maximized);
+void SaveWindow(int w, int h, bool maximized);
 // The update check is done: start Steam and the first refresh.
 void OnReady();
 // The tab was shown (refreshes a view that was never loaded).
