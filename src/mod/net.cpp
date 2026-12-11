@@ -266,8 +266,10 @@ uint32_t VirtualIpFor(uint64_t steamId) {
     std::lock_guard<std::mutex> lock(g_mapLock);
     auto it = g_ipBySteam.find(steamId);
     if (it != g_ipBySteam.end()) return it->second;
-    uint32_t ip = kVirtualNet | (g_nextHostPart++ & 0xFFFF);
-    if ((ip & 0xFF) == 0xFF || (ip & 0xFF) == 0) ip = kVirtualNet | (g_nextHostPart++ & 0xFFFF);
+    uint32_t ip;
+    do {
+        ip = kVirtualNet | (g_nextHostPart++ & 0xFFFF);
+    } while ((ip & 0xFF) == 0xFF || (ip & 0xFF) == 0 || g_steamByIp.count(ip));
     g_ipBySteam[steamId] = ip;
     g_steamByIp[ip] = steamId;
     return ip;
@@ -277,6 +279,17 @@ std::string VirtualAddress(uint64_t steamId, uint16_t port) {
     uint32_t ip = VirtualIpFor(steamId);
     return std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 0xFF) + "." + std::to_string((ip >> 8) & 0xFF) +
            "." + std::to_string(ip & 0xFF) + ":" + std::to_string(port);
+}
+
+void Pin(uint32_t ip, uint64_t steamId) {
+    if (!IsVirtual(ip) || !steamId) return;
+    std::lock_guard<std::mutex> lock(g_mapLock);
+    auto old = g_steamByIp.find(ip);
+    if (old != g_steamByIp.end()) g_ipBySteam.erase(old->second);
+    auto prev = g_ipBySteam.find(steamId);
+    if (prev != g_ipBySteam.end()) g_steamByIp.erase(prev->second);
+    g_ipBySteam[steamId] = ip;
+    g_steamByIp[ip] = steamId;
 }
 
 void Deliver(uint64_t fromSteamId, uint16_t srcPort, uint16_t dstPort, const uint8_t* data, size_t size) {

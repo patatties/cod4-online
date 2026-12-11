@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <thread>
@@ -13,6 +14,7 @@
 #include "../common/cdkey.h"
 #include "../common/util.h"
 #include "feedback.h"
+#include "serverstab.h"
 
 namespace prelauncher {
 namespace {
@@ -33,6 +35,10 @@ enum : int { kIdPlay = 100, kIdSaveKey, kIdLogs, kIdZip, kIdSkip, kIdKey, kIdFee
 constexpr UINT kMsgUpdated = WM_APP + 1;
 constexpr UINT kMsgSent = WM_APP + 2;
 const wchar_t kFbClass[] = L"cod4online_feedback";
+// SPELEN / SERVERS tabs and the five CD-key fields (5 groups of 4).
+enum : int { kIdTabPlay = 300, kIdTabServers, kIdKeyPart = 310 };
+constexpr int kKeyParts = 5;
+constexpr UINT_PTR kTimerScreenshot = 77;
 
 struct State {
     Callbacks cb;
@@ -53,6 +59,9 @@ struct State {
     HBRUSH bgBrush = nullptr, editBrush = nullptr;
     HWND hwnd = nullptr, play = nullptr, key = nullptr, skipBox = nullptr;
     int exitCode = 0;
+    int tab = 0;  // 0 = SPELEN, 1 = SERVERS
+    HWND tabPlay = nullptr, tabServers = nullptr, page = nullptr;
+    HWND keyParts[kKeyParts] = {};
 };
 State* g = nullptr;
 
@@ -110,6 +119,15 @@ void Paint(HWND hwnd) {
     DrawTextAt(dc, L"CALL OF DUTY 4", {S(24), S(14), client.right, S(56)}, g->fontTitle, kText, DT_LEFT | DT_SINGLELINE);
     DrawTextAt(dc, L"MODERN WARFARE   ·   1.7   ·   cod4-online", {S(26), S(56), client.right, S(84)}, g->fontSub,
                kAccent, DT_LEFT | DT_SINGLELINE);
+    if (g->tab == 1) {  // SERVERS: the tab draws itself; keep the version footer
+        DrawTextAt(dc, Footer(), {S(24), client.bottom - S(28), client.right - S(24), client.bottom - S(8)},
+                   g->fontSmall, kDim, DT_LEFT | DT_SINGLELINE);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    for (int i = 1; i < kKeyParts; ++i)
+        DrawTextAt(dc, L"-", {S(24 + i * 68 - 10), S(184), S(24 + i * 68), S(214)}, g->fontText, kDim,
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     DrawTextAt(dc, L"UPDATES", {S(24), S(110), S(200), S(130)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
     DrawTextAt(dc, util::Widen(g->updateStatus), {S(24), S(128), client.right - S(24), S(150)}, g->fontText, kText,
@@ -164,9 +182,13 @@ HWND Button(HWND parent, const wchar_t* text, int id, int x, int y, int w, int h
 }
 
 void SaveKey() {
-    wchar_t buf[64] = {};
-    GetWindowTextW(g->key, buf, 64);
-    std::string key = cdkey::Normalise(util::Narrow(buf));
+    std::wstring typed;
+    for (HWND part : g->keyParts) {
+        wchar_t buf[16] = {};
+        GetWindowTextW(part, buf, 16);
+        typed += buf;
+    }
+    std::string key = cdkey::Normalise(util::Narrow(typed));
     if (key.empty()) return;
     if (key.size() != 20) {
         MessageBoxW(g->hwnd, L"Een CD-key van Call of Duty 4 heeft 20 letters en cijfers (5 groepen van 4).",
@@ -178,7 +200,7 @@ void SaveKey() {
         return;
     }
     util::Log(L"launcher", "CD-key opgeslagen via de pre-launcher");
-    SetWindowTextW(g->key, L"");
+    for (HWND part : g->keyParts) SetWindowTextW(part, L"");
     InvalidateRect(g->hwnd, nullptr, FALSE);
 }
 
@@ -396,6 +418,192 @@ void SaveScreenshot(HWND hwnd, const std::wstring& path) {
     ReleaseDC(nullptr, screen);
 }
 
+// ---- CD-key in five fields of four ----------------------------------------------------
+
+WNDPROC g_keyProc[kKeyParts] = {};
+
+int KeyIndex(HWND part) {
+    for (int i = 0; i < kKeyParts; ++i)
+        if (g->keyParts[i] == part) return i;
+    return 0;
+}
+
+std::wstring PartText(int i) {
+    wchar_t buf[16] = {};
+    GetWindowTextW(g->keyParts[i], buf, 16);
+    return buf;
+}
+
+// Spreads a pasted or typed run of characters over the fields, from field `from` on.
+void FillKeyParts(int from, const std::string& chars) {
+    size_t pos = 0;
+    int i = from;
+    for (; i < kKeyParts && pos < chars.size(); ++i) {
+        std::string part = chars.substr(pos, 4);
+        pos += part.size();
+        SetWindowTextW(g->keyParts[i], util::Widen(part).c_str());
+    }
+    const int last = i - 1 < from ? from : i - 1;
+    const int next = (PartText(last).size() == 4 && last + 1 < kKeyParts) ? last + 1 : last;
+    SetFocus(g->keyParts[next]);
+    SendMessageW(g->keyParts[next], EM_SETSEL, 4, 4);
+}
+
+LRESULT CALLBACK KeyPartProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    const int i = KeyIndex(hwnd);
+    switch (msg) {
+    case WM_PASTE: {
+        std::string text;
+        if (OpenClipboard(hwnd)) {
+            if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+                if (auto* w = static_cast<const wchar_t*>(GlobalLock(h))) {
+                    text = util::Narrow(w);
+                    GlobalUnlock(h);
+                }
+            }
+            CloseClipboard();
+        }
+        // A whole key (with or without spaces or dashes) always fills all five fields.
+        std::string key = cdkey::Normalise(text);
+        if (key.size() > 4) {
+            FillKeyParts(key.size() >= 20 ? 0 : i, key);
+            return 0;
+        }
+        if (!key.empty()) {
+            std::string cur = util::Narrow(PartText(i));
+            DWORD a = 0, b = 0;
+            SendMessageW(hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&a), reinterpret_cast<LPARAM>(&b));
+            cur = cur.substr(0, a) + key + cur.substr(b < cur.size() ? b : cur.size());
+            FillKeyParts(i, cur);
+        }
+        return 0;
+    }
+    case WM_CHAR: {
+        const wchar_t c = static_cast<wchar_t>(wp);
+        if (c == L'\b') {
+            DWORD a = 0, b = 0;
+            SendMessageW(hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&a), reinterpret_cast<LPARAM>(&b));
+            if (a == 0 && b == 0 && i > 0) {  // at the start: go back and remove from the previous field
+                std::wstring prev = PartText(i - 1);
+                if (!prev.empty()) prev.pop_back();
+                SetWindowTextW(g->keyParts[i - 1], prev.c_str());
+                SetFocus(g->keyParts[i - 1]);
+                SendMessageW(g->keyParts[i - 1], EM_SETSEL, prev.size(), prev.size());
+                return 0;
+            }
+            break;
+        }
+        if (c == L'\r') {
+            SaveKey();
+            return 0;
+        }
+        if (c < 32) break;  // Ctrl+V, Ctrl+A ...
+        if (c == L'-' || c == L' ') {  // separators: on to the next field
+            if (!PartText(i).empty() && i + 1 < kKeyParts) SetFocus(g->keyParts[i + 1]);
+            return 0;
+        }
+        if (!iswalnum(c)) return 0;
+        DWORD a = 0, b = 0;
+        SendMessageW(hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&a), reinterpret_cast<LPARAM>(&b));
+        if (PartText(i).size() >= 4 && a == b) {  // full: type into the next field
+            if (i + 1 < kKeyParts) {
+                SetFocus(g->keyParts[i + 1]);
+                SendMessageW(g->keyParts[i + 1], EM_SETSEL, 0, -1);
+                SendMessageW(g->keyParts[i + 1], WM_CHAR, wp, lp);
+            }
+            return 0;
+        }
+        LRESULT r = CallWindowProcW(g_keyProc[i], hwnd, msg, wp, lp);
+        if (PartText(i).size() >= 4 && i + 1 < kKeyParts) {
+            SetFocus(g->keyParts[i + 1]);
+            SendMessageW(g->keyParts[i + 1], EM_SETSEL, 0, -1);
+        }
+        return r;
+    }
+    case WM_KEYDOWN: {
+        DWORD a = 0, b = 0;
+        SendMessageW(hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&a), reinterpret_cast<LPARAM>(&b));
+        if (wp == VK_LEFT && a == 0 && b == 0 && i > 0) {
+            SetFocus(g->keyParts[i - 1]);
+            SendMessageW(g->keyParts[i - 1], EM_SETSEL, 4, 4);
+            return 0;
+        }
+        if (wp == VK_RIGHT && a == b && a >= PartText(i).size() && i + 1 < kKeyParts) {
+            SetFocus(g->keyParts[i + 1]);
+            SendMessageW(g->keyParts[i + 1], EM_SETSEL, 0, 0);
+            return 0;
+        }
+        break;
+    }
+    }
+    return CallWindowProcW(g_keyProc[i], hwnd, msg, wp, lp);
+}
+
+// ---- SPELEN / SERVERS tabs --------------------------------------------------------------
+
+void DrawTab(const DRAWITEMSTRUCT* di) {
+    wchar_t text[64];
+    GetWindowTextW(di->hwndItem, text, 64);
+    const bool on = (di->CtlID == kIdTabPlay) == (g->tab == 0);
+    RECT r = di->rcItem;
+    HBRUSH band = CreateSolidBrush(kBand);
+    FillRect(di->hDC, &r, band);
+    DeleteObject(band);
+    DrawTextAt(di->hDC, text, r, g->fontButton, on ? kText : kDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT line{r.left + S(8), r.bottom - S(4), r.right - S(8), r.bottom};
+    HBRUSH b = CreateSolidBrush(on ? kAccent : kPanel);
+    FillRect(di->hDC, &line, b);
+    DeleteObject(b);
+}
+
+SIZE ClientSizeFor(int tab) {
+    if (tab == 0) {
+        RECT r{};
+        GetClientRect(g->hwnd, &r);
+        static SIZE play{0, 0};
+        if (!play.cx) play = SIZE{MulDiv(r.right, 96, g->dpi), MulDiv(r.bottom, 96, g->dpi)};
+        return play;
+    }
+    SIZE page = serverstab::PreferredSize();
+    return SIZE{page.cx, 100 + page.cy + 34};
+}
+
+void PlaceTabs() {
+    RECT c;
+    GetClientRect(g->hwnd, &c);
+    const int right = MulDiv(c.right, 96, g->dpi) - 20;
+    SetWindowPos(g->tabPlay, nullptr, S(right - 230), S(12), S(110), S(40), SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(g->tabServers, nullptr, S(right - 116), S(12), S(116), S(40), SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void SwitchTab(int tab) {
+    if (g->tab == tab) return;
+    ClientSizeFor(0);  // remembers the SPELEN size before the first switch
+    g->tab = tab;
+    for (HWND c = GetWindow(g->hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        if (c != g->tabPlay && c != g->tabServers && c != g->page) ShowWindow(c, tab == 0 ? SW_SHOW : SW_HIDE);
+    // Grow or shrink around the window's centre, within the screen.
+    const SIZE want = ClientSizeFor(tab);
+    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
+    RECT r{0, 0, S(want.cx), S(want.cy)};
+    AdjustWindowRect(&r, style, FALSE);
+    RECT now;
+    GetWindowRect(g->hwnd, &now);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    int x = (now.left + now.right) / 2 - w / 2, y = (now.top + now.bottom) / 2 - h / 2;
+    x = std::max<int>(work.left, std::min<int>(x, work.right - w));
+    y = std::max<int>(work.top, std::min<int>(y, work.bottom - h));
+    SetWindowPos(g->hwnd, nullptr, x, y, w, h, SWP_NOZORDER);
+    PlaceTabs();
+    ShowWindow(g->page, tab == 1 ? SW_SHOW : SW_HIDE);
+    InvalidateRect(g->hwnd, nullptr, TRUE);
+    InvalidateRect(g->tabPlay, nullptr, FALSE);
+    InvalidateRect(g->tabServers, nullptr, FALSE);
+    if (tab == 1) serverstab::OnShown();
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_PAINT:
@@ -403,20 +611,34 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ERASEBKGND:
         return 1;
-    case WM_DRAWITEM:
-        DrawButton(reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
+    case WM_DRAWITEM: {
+        auto* di = reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+        if (di->CtlID == kIdTabPlay || di->CtlID == kIdTabServers)
+            DrawTab(di);
+        else
+            DrawButton(di);
         return TRUE;
+    }
     case WM_CTLCOLOREDIT:
         SetTextColor(reinterpret_cast<HDC>(wp), kText);
         SetBkColor(reinterpret_cast<HDC>(wp), kPanel);
         return reinterpret_cast<LRESULT>(g->editBrush);
     case WM_COMMAND:
         switch (LOWORD(wp)) {
+        case kIdTabPlay:
+        case kIdTabServers:
+            SwitchTab(LOWORD(wp) == kIdTabServers ? 1 : 0);
+            return 0;
         case kIdPlay:
+            if (!g->updating) serverstab::Shutdown();
             if (!g->updating && g->cb.play() == 0) DestroyWindow(hwnd);
             return 0;
         case kIdSaveKey:
             SaveKey();
+            return 0;
+        case IDOK:  // Enter in a CD-key field
+            for (HWND part : g->keyParts)
+                if (GetFocus() == part) SaveKey();
             return 0;
         case kIdLogs:
             ShellExecuteW(hwnd, L"open", LogsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -451,6 +673,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowTextW(g->play, L"SPELEN");
         EnableWindow(g->play, TRUE);
         InvalidateRect(hwnd, nullptr, FALSE);
+        serverstab::OnReady();
+        if (!g->screenshot.empty() && g->tab == 1) {  // give the server lists a few seconds
+            SetTimer(hwnd, kTimerScreenshot, 8000, nullptr);
+            return 0;
+        }
         if (!g->screenshot.empty()) {
             RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
             SaveScreenshot(hwnd, g->screenshot);
@@ -458,6 +685,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    case WM_TIMER:
+        if (wp == kTimerScreenshot) {
+            KillTimer(hwnd, kTimerScreenshot);
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            SaveScreenshot(hwnd, g->screenshot);
+            DestroyWindow(hwnd);
+        }
+        return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -520,10 +755,17 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
                                 (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
     state.hwnd = hwnd;
 
-    state.key = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_AUTOHSCROLL,
-                                S(24), S(184), S(330), S(30), hwnd, reinterpret_cast<HMENU>(kIdKey), inst, nullptr);
-    SendMessageW(state.key, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
-    SendMessageW(state.key, EM_SETLIMITTEXT, 29, 0);
+    for (int i = 0; i < kKeyParts; ++i) {
+        HWND part = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_CENTER,
+                                    S(24 + i * 68), S(184), S(58), S(30), hwnd,
+                                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdKeyPart + i)), inst, nullptr);
+        SendMessageW(part, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
+        SendMessageW(part, EM_SETLIMITTEXT, 4, 0);
+        g_keyProc[i] = reinterpret_cast<WNDPROC>(
+            SetWindowLongPtrW(part, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KeyPartProc)));
+        state.keyParts[i] = part;
+    }
+    state.key = state.keyParts[0];
     Button(hwnd, L"CD-KEY OPSLAAN", kIdSaveKey, 366, 184, 170, 30);
     state.borderlessBox = Button(hwnd, L"Randloos volledig scherm (snel en veilig alt-tabben)", kIdBorderless, 24, 252,
                                  512, 24);
@@ -543,6 +785,31 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     ShowWindow(hwnd, state.testMode ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     UpdateWindow(hwnd);
 
+    // SPELEN / SERVERS tabs in the top band, and the server tab itself (hidden until chosen).
+    state.tabPlay = Button(hwnd, L"SPELEN", kIdTabPlay, 0, 0, 10, 10);
+    state.tabServers = Button(hwnd, L"SERVERS", kIdTabServers, 0, 0, 10, 10);
+    PlaceTabs();
+    {
+        serverstab::Theme theme;
+        theme.dpi = state.dpi;
+        theme.text = state.fontText;
+        theme.button = state.fontButton;
+        theme.small = state.fontSmall;
+        theme.bg = state.bgBrush;
+        theme.edit = state.editBrush;
+        serverstab::Hooks hooks;
+        hooks.ready = []() { return !g->updating; };
+        hooks.launch = [](const std::vector<std::wstring>& args, const std::string& ini) {
+            if (g->updating || !g->cb.playWith || g->cb.playWith(args, ini) != 0) return false;
+            PostMessageW(g->hwnd, WM_CLOSE, 0, 0);
+            return true;
+        };
+        hooks.steamDll = state.cb.steamDll;
+        const SIZE page = serverstab::PreferredSize();
+        state.page = serverstab::Create(hwnd, theme, hooks, 0, S(100), S(page.cx), S(page.cy));
+    }
+    if (GetEnvironmentVariableW(L"COD4ONLINE_TAB", env, MAX_PATH) && std::wstring(env) == L"servers") SwitchTab(1);
+
     std::thread worker([hwnd, updates = cb.updates]() {
         auto* status = new std::string;
         bool keepRunning = updates(status);
@@ -557,6 +824,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
             DispatchMessageW(&m);
         }
     }
+    serverstab::Shutdown();
     worker.join();
     for (HFONT f : {state.fontTitle, state.fontSub, state.fontText, state.fontButton, state.fontSmall}) DeleteObject(f);
     DeleteObject(state.editBrush);

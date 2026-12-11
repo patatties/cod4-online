@@ -230,7 +230,29 @@ void CollectGameLog(const std::wstring& myGames) {
     }
 }
 
-int Launch(const std::vector<std::wstring>& passArgs) {
+// The server tab reads Steam lobbies itself: it gets its own copy of steam_api.dll from the .dat
+// (the game's copy in the cache must stay replaceable while the pre-launcher is open).
+std::wstring LauncherSteamDll() {
+    const std::wstring datPath = DatPath();
+    dat::Index index;
+    std::string err;
+    if (!util::FileExists(datPath) || !index.Load(datPath, &err)) return {};
+    const dat::Entry* e = index.Find("__mod__\\steam_api.dll");
+    if (!e) return {};
+    const std::wstring target = util::MyGamesDir() + L"\\cache\\launcher\\steam_api.dll";
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &fa) &&
+        ((static_cast<uint64_t>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) == e->size)
+        return target;
+    HANDLE datFile = CreateFileW(datPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (datFile == INVALID_HANDLE_VALUE) return {};
+    bool ok = ExtractEntry(datFile, *e, target);
+    CloseHandle(datFile);
+    return ok ? target : std::wstring();
+}
+
+int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIni = {}) {
     std::wstring datPath = DatPath();
     const std::wstring myGames = util::MyGamesDir();
     const std::wstring cacheDir = myGames + L"\\cache";
@@ -272,6 +294,8 @@ int Launch(const std::vector<std::wstring>& passArgs) {
                       "\nlauncher_version=" + COD4ONLINE_VERSION + "\nborderless=" + (borderless ? "1" : "0") + "\n";
     util::WriteTextFile(cacheDir + L"\\cod4online.ini", ini);
 
+    // From the server tab: join a Steam game or host (read by the mod, see src/mod/steam.cpp).
+    if (!extraIni.empty()) util::WriteTextFile(cacheDir + L"\\cod4online.ini", ini + extraIni);
     SetEnvironmentVariableW(L"SteamAppId", L"480");
     SetEnvironmentVariableW(L"SteamGameId", L"480");
 
@@ -388,6 +412,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         prelauncher::Callbacks cb;
         cb.updates = RunUpdates;
         cb.play = [&args]() { return Launch(args); };
+        cb.playWith = [&args](const std::vector<std::wstring>& extra, const std::string& ini) {
+            std::vector<std::wstring> all = args;
+            all.insert(all.end(), extra.begin(), extra.end());
+            return Launch(all, ini);
+        };
+        cb.steamDll = LauncherSteamDll;
         return prelauncher::Run(cb, COD4ONLINE_VERSION);
     }
     std::string status;

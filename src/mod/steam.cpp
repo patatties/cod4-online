@@ -129,6 +129,8 @@ u64 g_joinedLobby = 0;      // lobby we are a member of as a player
 u64 g_pendingCreate = 0, g_pendingList = 0, g_pendingJoin = 0;
 std::string g_lastLobbyData;
 int g_notHostingStreak = 0;
+int g_lobbyType = kLobbyPublic;  // 1 friends only, 0 private (invites), -1 no lobby
+u64 g_joinOnStart = 0;   // lobby to join at start (from the launcher's server tab)
 DWORD g_lastHostCheck = 0, g_lastList = 0, g_lastInGame = 0;
 
 std::mutex g_noticeLock;
@@ -297,8 +299,10 @@ void CheckHosting() {
         g_notHostingStreak = 0;
         if (!g_hostLobby && !g_pendingCreate) {
             int max = std::atoi(InfoValue(info, "sv_maxclients").c_str());
-            g_pendingCreate = g_api.SteamAPI_ISteamMatchmaking_CreateLobby(g_mm, kLobbyPublic, max > 0 ? max : 18);
-            util::Log(L"mod", "steam: server gedetecteerd, lobby wordt aangemaakt");
+            if (g_lobbyType < 0) return;
+            g_pendingCreate = g_api.SteamAPI_ISteamMatchmaking_CreateLobby(g_mm, g_lobbyType, max > 0 ? max : 18);
+            util::Log(L"mod", "steam: server gedetecteerd, lobby wordt aangemaakt (type " +
+                                  std::to_string(g_lobbyType) + ")");
         } else if (g_hostLobby) {
             PublishHostData(info);
         }
@@ -342,12 +346,18 @@ void OnLobbyList(unsigned count) {
 void OnLobbyEntered(u64 lobby) {
     if (lobby == g_hostLobby) return;
     g_joinedLobby = lobby;
+    g_lastInGame = GetTickCount();  // give the connection time before the lobby is left again
     u64 owner = g_api.SteamAPI_ISteamMatchmaking_GetLobbyOwner(g_mm, lobby);
     int port = std::atoi(LobbyData(lobby, "port").c_str());
     if (!owner || port <= 0) return;
     std::string addr = net::VirtualAddress(owner, static_cast<uint16_t>(port));
     const char* name = g_api.SteamAPI_ISteamFriends_GetFriendPersonaName(g_friends, owner);
     util::Log(L"mod", "steam: lobby binnen, host bereikbaar op " + addr);
+    if (lobby == g_joinOnStart) {  // started from the launcher: the game is already connecting
+        g_joinOnStart = 0;
+        SetNotice(L"Verbinden met " + util::Widen(name ? name : "host") + L" via Steam...");
+        return;
+    }
     SetNotice(L"Uitnodiging van " + util::Widen(name ? name : "vriend") +
               L": open Join Game → Local en kies de server, of typ in de console: connect " + util::Widen(addr));
     g_refreshWanted = true;
@@ -458,6 +468,10 @@ void PumpMessages() {
 }
 
 DWORD WINAPI Worker(LPVOID) {
+    if (g_joinOnStart) {
+        util::Log(L"mod", "steam: lobby uit de serverlijst joinen");
+        g_pendingJoin = g_api.SteamAPI_ISteamMatchmaking_JoinLobby(g_mm, g_joinOnStart);
+    }
     while (!g_stop) {
         g_api.SteamAPI_ManualDispatch_RunFrame(g_pipe);
         CallbackMsg m;
@@ -503,6 +517,20 @@ void Start() {
 }
 
 void Stop() { g_stop = true; }
+
+void Configure(const std::string& ini) {
+    const std::string type = util::IniGet(ini, "lobby_type");
+    if (type == "friends") g_lobbyType = 1;
+    else if (type == "private") g_lobbyType = 0;
+    else if (type == "none") g_lobbyType = -1;
+    g_joinOnStart = std::strtoull(util::IniGet(ini, "join_lobby").c_str(), nullptr, 10);
+    const u64 host = std::strtoull(util::IniGet(ini, "join_steam").c_str(), nullptr, 10);
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (host && std::sscanf(util::IniGet(ini, "join_ip").c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+        net::Pin((a << 24) | (b << 16) | (c << 8) | d, host);
+        util::Log(L"mod", "steam: host uit de serverlijst op " + util::IniGet(ini, "join_ip"));
+    }
+}
 
 bool Ready() { return g_ready; }
 

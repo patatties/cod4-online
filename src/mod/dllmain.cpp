@@ -149,6 +149,7 @@ void EarlyInit() {
     if (!datPath.empty()) vfs::Install(baseDir, home, datPath);
     registry::Install(home, baseDir);
     net::Install();
+    steam::Configure(ini);
     if (IsIw3mp()) patches::Apply();
     // Real pixels on scaled displays (125%, 150%): sharp image and a window that fits the monitor.
     SetProcessDPIAware();
