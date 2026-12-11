@@ -1,0 +1,17 @@
+#include <winver.h>
+1 24 "launcher.manifest"
+VS_VERSION_INFO VERSIONINFO
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041304B0"
+    BEGIN
+      VALUE "FileDescription", "Call of Duty 4 - Modern Warfare 1.7 (cod4-online)"
+      VALUE "ProductName", "cod4-online"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0413, 1200
+  END
+END
