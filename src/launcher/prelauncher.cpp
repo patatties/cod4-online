@@ -129,7 +129,7 @@ void Paint(HWND hwnd) {
         return;
     }
     for (int i = 1; i < kKeyParts; ++i)
-        DrawTextAt(dc, L"-", {S(24 + i * 68 - 10), S(184), S(24 + i * 68), S(214)}, g->fontText, kDim,
+        DrawTextAt(dc, L"-", {S(24 + i * 76 - 10), S(184), S(24 + i * 76), S(214)}, g->fontText, kDim,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     DrawTextAt(dc, L"UPDATES", {S(24), S(110), S(200), S(130)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
@@ -424,7 +424,8 @@ void SaveScreenshot(HWND hwnd, const std::wstring& path) {
     ReleaseDC(nullptr, screen);
 }
 
-// ---- CD-key in five fields of four ----------------------------------------------------
+// ---- CD-key in five fields of four (ES_AUTOHSCROLL: without it an edit only takes what fits its width,
+// which cut wide letters such as W or M off at three) ----------------------------------------------------
 
 WNDPROC g_keyProc[kKeyParts] = {};
 
@@ -824,8 +825,8 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     state.hwnd = hwnd;
 
     for (int i = 0; i < kKeyParts; ++i) {
-        HWND part = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_CENTER,
-                                    S(24 + i * 68), S(184), S(58), S(30), hwnd,
+        HWND part = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_CENTER | ES_AUTOHSCROLL,
+                                    S(24 + i * 76), S(184), S(66), S(30), hwnd,
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdKeyPart + i)), inst, nullptr);
         SendMessageW(part, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
         SendMessageW(part, EM_SETLIMITTEXT, 4, 0);
@@ -834,7 +835,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
         state.keyParts[i] = part;
     }
     state.key = state.keyParts[0];
-    Button(hwnd, L"SAVE CD KEY", kIdSaveKey, 366, 184, 170, 30);
+    Button(hwnd, L"SAVE CD KEY", kIdSaveKey, 406, 184, 130, 30);
     state.borderlessBox = Button(hwnd, L"Borderless fullscreen (fast and safe alt-tab)", kIdBorderless, 24, 250,
                                  512, 24);
     state.cod4xBox = Button(hwnd, L"Join CoD4x servers (load the official CoD4x client)", kIdCod4x, 24, 274,
