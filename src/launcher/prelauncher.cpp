@@ -42,6 +42,8 @@ struct State {
     bool updating = true;
     bool skip = false;
     bool fbLogs = true;
+    bool testMode = false;
+    std::wstring screenshot;
     bool sending = false;
     HWND fb = nullptr, fbText = nullptr, fbSend = nullptr, fbLogsBox = nullptr;
     int dpi = 96;
@@ -354,6 +356,39 @@ void OpenFeedback() {
     SetFocus(g->fbText);
 }
 
+// Saves the window as a 24-bit BMP (for test runs).
+void SaveScreenshot(HWND hwnd, const std::wstring& path) {
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, w, h);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT */);
+    BITMAPINFOHEADER bi{};
+    bi.biSize = sizeof(bi);
+    bi.biWidth = w;
+    bi.biHeight = h;
+    bi.biPlanes = 1;
+    bi.biBitCount = 24;
+    const DWORD stride = ((w * 3 + 3) & ~3);
+    std::string pixels(static_cast<size_t>(stride) * h, '\0');
+    SelectObject(mem, old);
+    GetDIBits(mem, bmp, 0, h, pixels.data(), reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS);
+    BITMAPFILEHEADER bf{};
+    bf.bfType = 0x4D42;
+    bf.bfOffBits = sizeof(bf) + sizeof(bi);
+    bf.bfSize = bf.bfOffBits + static_cast<DWORD>(pixels.size());
+    std::string file(reinterpret_cast<char*>(&bf), sizeof(bf));
+    file.append(reinterpret_cast<char*>(&bi), sizeof(bi));
+    file += pixels;
+    util::WriteTextFile(path, file);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_PAINT:
@@ -404,6 +439,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowTextW(g->play, L"SPELEN");
         EnableWindow(g->play, TRUE);
         InvalidateRect(hwnd, nullptr, FALSE);
+        if (!g->screenshot.empty()) {
+            UpdateWindow(hwnd);
+            SaveScreenshot(hwnd, g->screenshot);
+            DestroyWindow(hwnd);
+        }
         return 0;
     }
     case WM_DESTROY:
@@ -476,7 +516,12 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     Button(hwnd, L"LOGS ZIPPEN", kIdZip, 324, 316, 104, 48);
     Button(hwnd, L"FEEDBACK", kIdFeedback, 438, 316, 98, 48);
 
-    ShowWindow(hwnd, SW_SHOWNORMAL);
+    // Test runs (COD4ONLINE_TESTMODE=1) never take focus; COD4ONLINE_SCREENSHOT=<file.bmp> saves
+    // the window once the update check is done and closes it.
+    wchar_t env[MAX_PATH] = {};
+    state.testMode = GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", env, MAX_PATH) && env[0] == L'1';
+    if (GetEnvironmentVariableW(L"COD4ONLINE_SCREENSHOT", env, MAX_PATH)) state.screenshot = env;
+    ShowWindow(hwnd, state.testMode ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     UpdateWindow(hwnd);
 
     std::thread worker([hwnd, updates = cb.updates]() {

@@ -336,6 +336,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         util::Log(L"launcher", "--brand: code " + std::to_string(rc));
         return rc;
     }
+    if (!args.empty() && args[0] == L"--feedback") {
+        // --feedback "<text>" [--no-logs]: sends feedback (and logs) without the window.
+        AttachOutput();
+        if (args.size() < 2) return 2;
+        const std::wstring myGames = util::MyGamesDir();
+        std::wstring zip;
+        if (!(args.size() > 2 && args[2] == L"--no-logs")) {
+            wchar_t tmp[MAX_PATH];
+            GetTempPathW(MAX_PATH, tmp);
+            zip = std::wstring(tmp) + L"cod4online-logs.zip";
+            if (!feedback::ZipLogs(myGames, zip)) zip.clear();
+        }
+        std::string err;
+        bool ok = feedback::Send("**Feedback** (launcher v" COD4ONLINE_VERSION ")\n" + util::Narrow(args[1]), zip, &err);
+        if (!zip.empty()) DeleteFileW(zip.c_str());
+        std::printf("%s\n", ok ? "verstuurd" : err.c_str());
+        return ok ? 0 : 1;
+    }
     if (!args.empty() && args[0] == L"--version") {
         AttachOutput();
         std::printf("%s\n", COD4ONLINE_VERSION);
