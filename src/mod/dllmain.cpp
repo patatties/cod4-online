@@ -150,6 +150,9 @@ void EarlyInit() {
     registry::Install(home, baseDir);
     net::Install();
     if (IsIw3mp()) patches::Apply();
+    // Real pixels on scaled displays (125%, 150%): sharp image and a window that fits the monitor.
+    SetProcessDPIAware();
+    if (util::IniGet(ini, "borderless") == "1") overlay::SetBorderless(true);
     wchar_t test[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", test, 8) && test[0] == L'1') EnableTestMode();
     MH_EnableHook(MH_ALL_HOOKS);
