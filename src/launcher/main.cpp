@@ -277,6 +277,12 @@ int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIn
         Fail(L"The data file does not contain iw3mp.exe.");
         return 1;
     }
+    if (GameRunning(cacheDir + L"\\iw3mp.exe")) {
+        util::Log(L"launcher", "spel draait al, niet nog een keer gestart");
+        MessageBoxW(nullptr, L"Call of Duty 4 is already running.\n\nClose the game first, then start or join again.",
+                    kTitle, MB_ICONINFORMATION | MB_OK);
+        return 1;
+    }
     if (!SyncCache(datPath, index, cacheDir)) {
         // A running game keeps its files locked; only fail if the game is not there at all.
         if (!util::FileExists(cacheDir + L"\\iw3mp.exe")) {

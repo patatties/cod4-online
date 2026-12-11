@@ -30,6 +30,15 @@ struct Cod4xAsset {
     std::string path;  // /callofduty4x/CoD4x_Client_pub/releases/download/...
 };
 
+// A data file that belongs to that CoD4x release (cod4x_patchv2.ff, jcod4x_00.iwd), same source.
+struct Cod4xFile {
+    std::string sha256;
+    uint64_t size = 0;
+    std::string dir;   // "zone" or "main"
+    std::string name;  // e.g. cod4x_patchv2.ff
+    std::string path;  // /callofduty4x/CoD4x_Client_pub/releases/download/...
+};
+
 struct Manifest {
     bool ok = false;
     std::string version;
@@ -37,6 +46,7 @@ struct Manifest {
     LauncherAsset launcher;
     std::string feedbackUrl;
     Cod4xAsset cod4x;
+    std::vector<Cod4xFile> cod4xFiles;
 };
 
 // Reads mod-manifest.txt of the latest GitHub release. Every network step times out after a
@@ -52,7 +62,8 @@ SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const s
 // Removes "<exe>.old" left by a self-update.
 void CleanupOldLauncher();
 
-// Makes sure My Games\cod4x holds the pinned CoD4x DLL. Returns a short status line.
+// Makes sure My Games\cod4x holds the pinned CoD4x DLL, and My Games\zone and \main its data files
+// (CoD4x servers refuse clients without the matching cod4x_patchv2.ff). Returns a short status line.
 std::string ApplyCod4x(const Manifest& m, const std::wstring& myGames);
 
 // The CoD4x DLL to load, only when its SHA-256 still matches the pinned one; empty otherwise.

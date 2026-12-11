@@ -9,6 +9,7 @@
 //   launcher <x.y.z> <sha256-hex> <size> <asset-name>
 //   feedback <discord-webhook-url>          (optional, replaces the built-in one)
 //   cod4x <version> <sha256-hex> <size> <dll-name> <path on github.com under /callofduty4x/CoD4x_Client_pub/releases/download/>
+//   cod4xfile <sha256-hex> <size> <zone|main>\<name> <path on github.com, as above>
 //
 // The launcher asset is our own code only (no game icon); the icon is added locally.
 #include "update.h"
@@ -143,6 +144,20 @@ bool FetchManifest(Manifest* m) {
                 c.path.rfind("/callofduty4x/CoD4x_Client_pub/releases/download/", 0) == 0 &&
                 c.path.find("..") == std::string::npos && c.path.find_first_of(" ?#%\\") == std::string::npos)
                 m->cod4x = c;
+        } else if (kind == "cod4xfile") {
+            Cod4xFile c;
+            std::string rel;
+            ls >> c.sha256 >> c.size >> rel >> c.path;
+            rel = dat::NormalisePath(rel);
+            const size_t slash = rel.find('\\');
+            if (slash != std::string::npos) {
+                c.dir = rel.substr(0, slash);
+                c.name = rel.substr(slash + 1);
+            }
+            if (c.sha256.size() == 64 && c.size > 0 && (c.dir == "zone" || c.dir == "main") && SafeAssetName(c.name) &&
+                c.path.rfind("/callofduty4x/CoD4x_Client_pub/releases/download/", 0) == 0 &&
+                c.path.find("..") == std::string::npos && c.path.find_first_of(" ?#%\\") == std::string::npos)
+                m->cod4xFiles.push_back(c);
         } else if (kind == "feedback") {
             ls >> m->feedbackUrl;
         } else if (kind == "launcher") {
@@ -212,9 +227,59 @@ SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const s
     return SelfResult::Restarting;
 }
 
+namespace {
+
+bool FileHasHash(const std::wstring& path, uint64_t size, const std::string& sha) {
+    std::string have = util::ReadTextFile(path);
+    return have.size() == size && Sha256Hex(have.data(), have.size()) == sha;
+}
+
+// CoD4x's own folder (LocalAppData, moved to My Games\cod4x\CallofDuty4MW) gets every file; the .ff also
+// goes to My Games\zone, where the game itself looks for zones.
+bool ApplyCod4xFiles(const Manifest& m, const std::wstring& myGames) {
+    bool ok = true;
+    for (const Cod4xFile& f : m.cod4xFiles) {
+        const std::wstring rel = util::Widen(f.dir) + L"\\" + util::Widen(f.name);
+        // CoD4x only accepts its jcod4x_*.iwd from fs_savepath (its own folder); one in My Games\main
+        // is "invalid" and breaks the game (missing radar images), so an old copy there is removed.
+        const std::wstring own = myGames + L"\\cod4x\\CallofDuty4MW\\" + rel;
+        std::vector<std::wstring> targets = {own};
+        if (f.dir == "zone") targets.push_back(myGames + L"\\" + rel);
+        else if (FileHasHash(myGames + L"\\" + rel, f.size, f.sha256)) DeleteFileW((myGames + L"\\" + rel).c_str());
+        bool current = true;
+        for (const auto& t : targets) current = current && FileHasHash(t, f.size, f.sha256);
+        if (current) continue;
+        std::string body;
+        if (!HttpGet(util::Widen(f.path), &body, 64 * 1024 * 1024) || body.size() != f.size ||
+            Sha256Hex(body.data(), body.size()) != f.sha256) {
+            util::Log(L"update", "CoD4x-bestand mislukt of hash klopt niet: " + f.name);
+            ok = false;
+            continue;
+        }
+        for (const auto& t : targets) {
+            util::CreateDirs(util::Parent(t));
+            if (!util::WriteTextFile(t, body)) ok = false;
+        }
+        util::Log(L"update", "CoD4x-bestand opgehaald: " + f.dir + "\\" + f.name);
+    }
+    return ok;
+}
+
+std::string ApplyCod4xDll(const Manifest& m, const std::wstring& myGames);
+
+}  // namespace
+
 std::string ApplyCod4x(const Manifest& m, const std::wstring& myGames) {
+    if (m.cod4x.name.empty()) return {};
+    const std::string status = ApplyCod4xDll(m, myGames);
+    if (!ApplyCod4xFiles(m, myGames)) return "CoD4x files download failed";
+    return status;
+}
+
+namespace {
+
+std::string ApplyCod4xDll(const Manifest& m, const std::wstring& myGames) {
     const Cod4xAsset& c = m.cod4x;
-    if (c.name.empty()) return {};
     const std::wstring dir = myGames + L"\\cod4x";
     const std::wstring dll = dir + L"\\" + util::Widen(c.name);
     std::string have = util::ReadTextFile(dll);
@@ -234,6 +299,8 @@ std::string ApplyCod4x(const Manifest& m, const std::wstring& myGames) {
     util::Log(L"update", "CoD4x " + c.version + " downloaded");
     return "CoD4x " + c.version + " downloaded";
 }
+
+}  // namespace
 
 std::wstring VerifiedCod4x(const std::wstring& myGames, std::string* version) {
     const std::wstring dir = myGames + L"\\cod4x";

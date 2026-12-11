@@ -638,8 +638,16 @@ void SwitchTab(int tab) {
     int x = (now.left + now.right) / 2 - w / 2, y = (now.top + now.bottom) / 2 - h / 2;
     x = std::max<int>(work.left, std::min<int>(x, work.right - w));
     y = std::max<int>(work.top, std::min<int>(y, work.bottom - h));
-    SetWindowPos(g->hwnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
-    if (maximize) ShowWindow(g->hwnd, SW_MAXIMIZE);
+    const UINT quiet = g->testMode ? SWP_NOACTIVATE : 0;
+    SetWindowPos(g->hwnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED | quiet);
+    if (maximize) {
+        // ShowWindow(SW_MAXIMIZE) always activates; test runs fill the work area instead.
+        if (g->testMode)
+            SetWindowPos(g->hwnd, nullptr, work.left, work.top, work.right - work.left, work.bottom - work.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        else
+            ShowWindow(g->hwnd, SW_MAXIMIZE);
+    }
     PlaceTabs();
     LayoutServers();
     ShowWindow(g->page, tab == 1 ? SW_SHOW : SW_HIDE);
@@ -857,6 +865,14 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     wchar_t env[MAX_PATH] = {};
     state.testMode = GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", env, MAX_PATH) && env[0] == L'1';
     if (GetEnvironmentVariableW(L"COD4ONLINE_SCREENSHOT", env, MAX_PATH)) state.screenshot = env;
+    // Dark title bar to match the window (Windows 10 2004+: 20, older builds: 19).
+    if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) {
+        using SetAttr = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        if (auto set = reinterpret_cast<SetAttr>(GetProcAddress(dwm, "DwmSetWindowAttribute"))) {
+            const BOOL on = TRUE;
+            if (FAILED(set(hwnd, 20, &on, sizeof(on)))) set(hwnd, 19, &on, sizeof(on));
+        }
+    }
     ShowWindow(hwnd, state.testMode ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
     UpdateWindow(hwnd);
 
