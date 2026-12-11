@@ -140,6 +140,8 @@ void EarlyInit() {
     if (home.empty()) home = util::MyGamesDir();
 
     util::Log(L"mod", std::string("cod4-online ") + COD4ONLINE_VERSION + " geladen");
+    // The pre-launcher shows this version (written before any VFS hook is active).
+    util::WriteTextFile(home + L"\\mod-version.txt", COD4ONLINE_VERSION);
     if (MH_Initialize() != MH_OK) {
         util::Log(L"mod", "MinHook kon niet starten");
         return;
