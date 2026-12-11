@@ -66,6 +66,12 @@ Linux (cross-compile):
 cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake-mingw32.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build
 ```
 
+Tests van de serverlijst (packets, adressen, favorieten), native:
+
+```sh
+g++ -std=c++17 -I src tests/serverproto-test.cpp src/launcher/serverproto.cpp -o serverproto-test && ./serverproto-test
+```
+
 ## De .dat maken
 
 1. Zet een geïnstalleerde CoD4 1.7-map klaar (DVD plus patches, of je Steam-versie).
