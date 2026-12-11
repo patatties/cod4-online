@@ -52,7 +52,7 @@ Met deze opties slaat de exe de pre-launcher over en gaat meteen naar joinen, ho
 | `--password <wachtwoord>` | Wachtwoord van de server, bij `--join-lobby` of `--play +connect ...`. Komt nooit in een log. |
 | `--lobby-type public\|friends\|private\|none` | Wie mag joinen als je host vanaf de opdrachtregel, naast `--play +set ... +map ...`. Zelfde betekenis als `lobby_type` in `cod4online.ini`: iedereen, alleen Steam-vrienden, alleen op uitnodiging, of `none` (alleen LAN, geen Steam-lobby). Zonder deze optie is het `public`. |
 | `--update-only` | Doet de gewone auto-update (zelfde controles, bestanden en plek als bij een normale start) en stopt dan. Start nooit het spel en toont geen venster of melding, dus werkt ook verborgen. |
-| `--version` | Schrijft het versienummer van de launcher. |
+| `--version` | Schrijft het versienummer van de launcher naar stdout (ook als die is omgeleid naar een bestand of pipe). |
 
 Exitcodes van `--update-only`: `0` = up-to-date of bijgewerkt, `1` = update mislukt (offline, download fout,
 datafile ontbreekt), `2` = updates staan uit (`COD4ONLINE_NOUPDATE=1`). Na een update van de launcher zelf wacht de

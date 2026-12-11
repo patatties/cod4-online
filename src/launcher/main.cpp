@@ -10,6 +10,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
+#include <fcntl.h>
+#include <io.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -41,10 +43,39 @@ void Fail(const std::wstring& msg) {
     MessageBoxW(nullptr, msg.c_str(), kTitle, MB_ICONERROR | MB_OK);
 }
 
+// Redirected stdout/stderr (file or pipe, e.g. TwoFly reading --version) are kept; otherwise the
+// output goes to the parent's console, or a new one.
+bool KeepRedirected(DWORD which, FILE* stream, int fd) {
+    HANDLE h = GetStdHandle(which);
+    if (!h || h == INVALID_HANDLE_VALUE) return false;
+    const DWORD type = GetFileType(h);
+    if (type != FILE_TYPE_DISK && type != FILE_TYPE_PIPE) return false;
+    HANDLE dup = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return false;
+    const int osfd = _open_osfhandle(reinterpret_cast<intptr_t>(dup), _O_TEXT);
+    if (osfd < 0) {
+        CloseHandle(dup);
+        return false;
+    }
+    // In a GUI program the stream has no file descriptor yet: give it one, then point it at the handle.
+    std::freopen("NUL", "w", stream);
+    const bool ok = _dup2(osfd, fd) == 0;
+    _close(osfd);
+    setvbuf(stream, nullptr, _IONBF, 0);
+    return ok;
+}
+
 void AttachOutput() {
-    if (!AttachConsole(ATTACH_PARENT_PROCESS)) AllocConsole();
-    std::freopen("CONOUT$", "w", stdout);
-    std::freopen("CONOUT$", "w", stderr);
+    const bool out = KeepRedirected(STD_OUTPUT_HANDLE, stdout, 1);
+    const bool err = KeepRedirected(STD_ERROR_HANDLE, stderr, 2);
+    if (out && err) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (out) return;  // stdout is what callers read; no console window just for stderr
+        AllocConsole();
+    }
+    if (!out) std::freopen("CONOUT$", "w", stdout);
+    if (!err) std::freopen("CONOUT$", "w", stderr);
 }
 
 // Files that stay inside the .dat and are served by the mod's virtual file system.
