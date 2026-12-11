@@ -4,6 +4,9 @@
 #include <knownfolders.h>
 #include <shlobj.h>
 
+#include <cstdint>
+#include <cstdio>
+
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
 
@@ -35,6 +38,75 @@ HRESULT WINAPI hkSHGetKnownFolderPath(REFKNOWNFOLDERID id, DWORD flags, HANDLE t
     return oSHGetKnownFolderPath(id, flags, token, path);
 }
 
+bool g_active = false;
+using WinMainFn = int(WINAPI*)(HINSTANCE, HINSTANCE, LPSTR, int);
+WinMainFn g_winMain = nullptr;
+
+std::string Hex(uintptr_t addr, int n) {
+    std::string out;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(reinterpret_cast<void*>(addr), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return "??";
+    char buf[4];
+    for (int i = 0; i < n; ++i) {
+        std::snprintf(buf, sizeof(buf), "%02X", reinterpret_cast<const unsigned char*>(addr)[i]);
+        out += buf;
+    }
+    return out;
+}
+
+uintptr_t RelTarget(uintptr_t at) {
+    return at + 5 + *reinterpret_cast<const int32_t*>(at + 1);
+}
+
+void WriteRel(uintptr_t at, unsigned char op, uintptr_t target) {
+    DWORD old = 0;
+    VirtualProtect(reinterpret_cast<void*>(at), 5, PAGE_EXECUTE_READWRITE, &old);
+    *reinterpret_cast<unsigned char*>(at) = op;
+    *reinterpret_cast<int32_t*>(at + 1) = static_cast<int32_t>(target - (at + 5));
+    VirtualProtect(reinterpret_cast<void*>(at), 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(at), 5);
+}
+
+// Same as CoD4x's own entry point: run the game on a thread with a 12 MB stack.
+DWORD WINAPI MainThread(LPVOID) {
+    char cmd[1024];
+    lstrcpynA(cmd, GetCommandLineA(), sizeof(cmd));
+    int r = g_winMain(reinterpret_cast<HINSTANCE>(0x400000), nullptr, cmd, 0);
+    ExitProcess(static_cast<UINT>(r));
+}
+int __cdecl EntryPoint() {
+    if (!CreateThread(nullptr, 12 * 1024 * 1024, MainThread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr))
+        return -1;
+    ExitThread(0);
+}
+
+// CoD4x's DllMain normally redirects iw3mp's entry (0x67493C) and WinMain call (0x6748CE)
+// to itself. When it did not, do the same here with its exported WinMain.
+void EnsureTakeover(HMODULE m) {
+    const uintptr_t kEntryJmp = 0x67493C, kWinMainCall = 0x6748CE;
+    util::Log(L"mod", "cod4x: bytes 0x690429=" + Hex(0x690429, 4) + " 0x67493C=" + Hex(kEntryJmp, 5) +
+                          " 0x6748CE=" + Hex(kWinMainCall, 5));
+    g_winMain = reinterpret_cast<WinMainFn>(GetProcAddress(m, "WinMain@16"));
+    if (!g_winMain) g_winMain = reinterpret_cast<WinMainFn>(GetProcAddress(m, "_WinMain@16"));
+    if (Hex(kEntryJmp, 1) != "E9" || Hex(kWinMainCall, 1) != "E8") {
+        util::Log(L"mod", "cod4x: onverwachte code bij het startpunt, CoD4x niet actief");
+        return;
+    }
+    if (FromCod4x(reinterpret_cast<void*>(RelTarget(kEntryJmp)))) {
+        g_active = true;
+        util::Log(L"mod", "cod4x: startpunt al door CoD4x overgenomen");
+        return;
+    }
+    if (!g_winMain) {
+        util::Log(L"mod", "cod4x: geen WinMain-export, CoD4x niet actief");
+        return;
+    }
+    WriteRel(kWinMainCall, 0xE8, reinterpret_cast<uintptr_t>(g_winMain));
+    WriteRel(kEntryJmp, 0xE9, reinterpret_cast<uintptr_t>(&EntryPoint));
+    g_active = true;
+    util::Log(L"mod", "cod4x: startpunt omgezet naar CoD4x");
+}
+
 }  // namespace
 
 bool Load(const std::wstring& dllPath, const std::wstring& home) {
@@ -63,8 +135,10 @@ bool Load(const std::wstring& dllPath, const std::wstring& home) {
     using VersionFn = const char*(__cdecl*)();
     auto ver = reinterpret_cast<VersionFn>(GetProcAddress(m, "GetCoD4xVersion"));
     std::string v = ver ? ver() : "";
+    util::Log(L"mod", "cod4x: dll geladen (" + (v.empty() ? std::string("versie onbekend") : v) + ")");
+    EnsureTakeover(m);
+    if (!g_active) return false;
     g_label = L"CoD4x" + (v.empty() ? std::wstring() : L" " + util::Widen(v));
-    util::Log(L"mod", "cod4x: geladen (" + (v.empty() ? std::string("versie onbekend") : v) + ")");
     return true;
 }
 
