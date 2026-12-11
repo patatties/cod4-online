@@ -28,7 +28,7 @@ const COLORREF kAccentHi = RGB(176, 186, 110);
 const COLORREF kText = RGB(226, 222, 200);
 const COLORREF kDim = RGB(140, 140, 124);
 
-enum : int { kIdPlay = 100, kIdSaveKey, kIdLogs, kIdZip, kIdSkip, kIdKey, kIdFeedback, kIdBorderless,
+enum : int { kIdPlay = 100, kIdSaveKey, kIdLogs, kIdZip, kIdSkip, kIdKey, kIdFeedback, kIdBorderless, kIdCod4x,
              kIdFbText, kIdFbLogs, kIdFbSend, kIdFbCancel };
 constexpr UINT kMsgUpdated = WM_APP + 1;
 constexpr UINT kMsgSent = WM_APP + 2;
@@ -42,7 +42,8 @@ struct State {
     bool updating = true;
     bool skip = false;
     bool borderless = true;
-    HWND borderlessBox = nullptr;
+    bool cod4x = true;
+    HWND borderlessBox = nullptr, cod4xBox = nullptr;
     bool fbLogs = true;
     bool testMode = false;
     std::wstring screenshot;
@@ -67,7 +68,8 @@ std::wstring IniPath() { return g->myGames + L"\\launcher.ini"; }
 
 void SaveSettings() {
     util::WriteTextFile(IniPath(), std::string("skip_prelauncher=") + (g->skip ? "1" : "0") +
-                                       "\nborderless=" + (g->borderless ? "1" : "0") + "\n");
+                                       "\nborderless=" + (g->borderless ? "1" : "0") +
+                                       "\ncod4x=" + (g->cod4x ? "1" : "0") + "\n");
 }
 
 std::wstring KeyStatus() {
@@ -130,8 +132,11 @@ void DrawButton(const DRAWITEMSTRUCT* di) {
     const bool pressed = di->itemState & ODS_SELECTED;
     HDC dc = di->hDC;
     RECT r = di->rcItem;
-    if (di->CtlID == kIdSkip || di->CtlID == kIdFbLogs || di->CtlID == kIdBorderless) {
-        const bool on = di->CtlID == kIdSkip ? g->skip : di->CtlID == kIdBorderless ? g->borderless : g->fbLogs;
+    if (di->CtlID == kIdSkip || di->CtlID == kIdFbLogs || di->CtlID == kIdBorderless || di->CtlID == kIdCod4x) {
+        const bool on = di->CtlID == kIdSkip         ? g->skip
+                        : di->CtlID == kIdBorderless ? g->borderless
+                        : di->CtlID == kIdCod4x      ? g->cod4x
+                                                     : g->fbLogs;
         FillRect(dc, &r, g->bgBrush);
         RECT box{r.left, r.top + (r.bottom - r.top - S(16)) / 2, r.left + S(16), 0};
         box.bottom = box.top + S(16);
@@ -432,6 +437,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SaveSettings();
             InvalidateRect(g->skipBox, nullptr, FALSE);
             return 0;
+        case kIdCod4x:
+            g->cod4x = !g->cod4x;
+            SaveSettings();
+            InvalidateRect(g->cod4xBox, nullptr, FALSE);
+            return 0;
         case kIdBorderless:
             g->borderless = !g->borderless;
             SaveSettings();
@@ -471,6 +481,10 @@ bool BorderlessEnabled() {
     return util::IniGet(util::ReadTextFile(util::MyGamesDir() + L"\\launcher.ini"), "borderless") != "0";
 }
 
+bool Cod4xEnabled() {
+    return util::IniGet(util::ReadTextFile(util::MyGamesDir() + L"\\launcher.ini"), "cod4x") != "0";
+}
+
 bool SkipRequested() {
     return util::IniGet(util::ReadTextFile(util::MyGamesDir() + L"\\launcher.ini"), "skip_prelauncher") == "1";
 }
@@ -483,6 +497,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     state.myGames = util::MyGamesDir();
     state.skip = SkipRequested();
     state.borderless = BorderlessEnabled();
+    state.cod4x = Cod4xEnabled();
     HDC screen = GetDC(nullptr);
     state.dpi = GetDeviceCaps(screen, LOGPIXELSY);
     ReleaseDC(nullptr, screen);
@@ -513,7 +528,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     RegisterClassExW(&wc);
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r{0, 0, S(560), S(420)};
+    RECT r{0, 0, S(560), S(440)};
     AdjustWindowRect(&r, style, FALSE);
     const int w = r.right - r.left, h = r.bottom - r.top;
     HWND hwnd = CreateWindowExW(0, kClass, kTitle, style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
@@ -525,15 +540,17 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     SendMessageW(state.key, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
     SendMessageW(state.key, EM_SETLIMITTEXT, 29, 0);
     Button(hwnd, L"CD-KEY OPSLAAN", kIdSaveKey, 366, 184, 170, 30);
-    state.borderlessBox = Button(hwnd, L"Randloos volledig scherm (snel en veilig alt-tabben)", kIdBorderless, 24, 252,
+    state.borderlessBox = Button(hwnd, L"Randloos volledig scherm (snel en veilig alt-tabben)", kIdBorderless, 24, 250,
                                  512, 24);
+    state.cod4xBox = Button(hwnd, L"CoD4x-servers kunnen joinen (officiële CoD4x-client laden)", kIdCod4x, 24, 274,
+                            512, 24);
     state.skipBox = Button(hwnd, L"Dit venster voortaan overslaan (houd Shift ingedrukt om het weer te zien)", kIdSkip,
-                           24, 278, 512, 24);
-    state.play = Button(hwnd, L"UPDATES...", kIdPlay, 24, 316, 176, 48);
+                           24, 298, 512, 24);
+    state.play = Button(hwnd, L"UPDATES...", kIdPlay, 24, 336, 176, 48);
     EnableWindow(state.play, FALSE);
-    Button(hwnd, L"LOGS OPENEN", kIdLogs, 210, 316, 104, 48);
-    Button(hwnd, L"LOGS ZIPPEN", kIdZip, 324, 316, 104, 48);
-    Button(hwnd, L"FEEDBACK", kIdFeedback, 438, 316, 98, 48);
+    Button(hwnd, L"LOGS OPENEN", kIdLogs, 210, 336, 104, 48);
+    Button(hwnd, L"LOGS ZIPPEN", kIdZip, 324, 336, 104, 48);
+    Button(hwnd, L"FEEDBACK", kIdFeedback, 438, 336, 98, 48);
 
     // Test runs (COD4ONLINE_TESTMODE=1) never take focus; COD4ONLINE_SCREENSHOT=<file.bmp> saves
     // the window once the update check is done and closes it.

@@ -7,6 +7,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "cod4x.h"
 #include "net.h"
 #include "steam.h"
 #include "version.h"
@@ -72,6 +73,7 @@ HRESULT WINAPI hkEndScene(void* device) {
             RECT r{static_cast<LONG>(vp.x), static_cast<LONG>(vp.y), static_cast<LONG>(vp.x + vp.width) - 8,
                    static_cast<LONG>(vp.y + vp.height) - 6};
             std::wstring text = L"cod4-online v" + util::Widen(COD4ONLINE_VERSION);
+            if (!cod4x::Label().empty()) text += L" · " + cod4x::Label();
             if (steam::Ready()) text += L" · Steam";
             reinterpret_cast<DrawTextFn>(VTable(g_font)[kFontDrawTextW])(
                 g_font, nullptr, text.c_str(), -1, &r, DT_RIGHT | DT_BOTTOM | DT_SINGLELINE | DT_NOCLIP, 0x99C8C8C8);

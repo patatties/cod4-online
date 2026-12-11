@@ -8,6 +8,7 @@
 
 #include "../../third_party/minhook/include/MinHook.h"
 #include "../common/util.h"
+#include "cod4x.h"
 #include "net.h"
 #include "overlay.h"
 #include "patches.h"
@@ -156,6 +157,9 @@ void EarlyInit() {
     wchar_t test[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_TESTMODE", test, 8) && test[0] == L'1') EnableTestMode();
     MH_EnableHook(MH_ALL_HOOKS);
+    // CoD4x takes over the game's entry point, so it must be loaded before WinMain runs.
+    std::wstring cod4xDll = util::Widen(util::IniGet(ini, "cod4x"));
+    if (!cod4xDll.empty() && IsIw3mp()) cod4x::Load(cod4xDll, home);
 }
 
 // Work that must not run under the loader lock: Steam and the overlay.
