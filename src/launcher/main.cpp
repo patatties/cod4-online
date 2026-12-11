@@ -205,23 +205,23 @@ bool RunUpdates(std::string* status) {
     // Test runs of development builds: COD4ONLINE_NOUPDATE=1 skips the launcher and mod update.
     wchar_t flag[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_NOUPDATE", flag, 8) && flag[0] == L'1') {
-        *status = "updates overgeslagen (COD4ONLINE_NOUPDATE)";
+        *status = "updates skipped (COD4ONLINE_NOUPDATE)";
         return true;
     }
     if (!update::FetchManifest(&m)) {
-        *status = "offline: geen update-controle";
+        *status = "offline: no update check";
         return true;
     }
     if (!m.feedbackUrl.empty()) feedback::SetWebhookUrl(m.feedbackUrl);
     update::SelfResult self = update::SelfUpdate(m, myGames + L"\\cache\\iw3mp.exe", COD4ONLINE_VERSION);
     if (self == update::SelfResult::Restarting) return false;
     const std::wstring datPath = DatPath();
-    *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "databestand ontbreekt";
+    *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "data file missing";
     if (prelauncher::Cod4xEnabled()) {
         std::string c = update::ApplyCod4x(m, myGames);
         if (!c.empty()) *status += ", " + c;
     }
-    if (self == update::SelfResult::Failed) *status += ", launcher-update mislukt (zie logs)";
+    if (self == update::SelfResult::Failed) *status += ", launcher update failed (see logs)";
     return true;
 }
 
@@ -234,31 +234,53 @@ void CollectGameLog(const std::wstring& myGames) {
     }
 }
 
-int Launch(const std::vector<std::wstring>& passArgs) {
+// The server tab reads Steam lobbies itself: it gets its own copy of steam_api.dll from the .dat
+// (the game's copy in the cache must stay replaceable while the pre-launcher is open).
+std::wstring LauncherSteamDll() {
+    const std::wstring datPath = DatPath();
+    dat::Index index;
+    std::string err;
+    if (!util::FileExists(datPath) || !index.Load(datPath, &err)) return {};
+    const dat::Entry* e = index.Find("__mod__\\steam_api.dll");
+    if (!e) return {};
+    const std::wstring target = util::MyGamesDir() + L"\\cache\\launcher\\steam_api.dll";
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &fa) &&
+        ((static_cast<uint64_t>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) == e->size)
+        return target;
+    HANDLE datFile = CreateFileW(datPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (datFile == INVALID_HANDLE_VALUE) return {};
+    bool ok = ExtractEntry(datFile, *e, target);
+    CloseHandle(datFile);
+    return ok ? target : std::wstring();
+}
+
+int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIni = {}) {
     std::wstring datPath = DatPath();
     const std::wstring myGames = util::MyGamesDir();
     const std::wstring cacheDir = myGames + L"\\cache";
 
     if (!util::FileExists(datPath)) {
-        Fail(L"Het databestand ontbreekt:\n" + datPath +
-             L"\n\nZet het .dat-bestand met dezelfde naam naast de .exe.");
+        Fail(L"The data file is missing:\n" + datPath +
+             L"\n\nPut the .dat file with the same name next to the .exe.");
         return 1;
     }
 
     dat::Index index;
     std::string err;
     if (!index.Load(datPath, &err)) {
-        Fail(L"Het databestand kan niet gelezen worden (" + util::Widen(err) + L"):\n" + datPath);
+        Fail(L"The data file cannot be read (" + util::Widen(err) + L"):\n" + datPath);
         return 1;
     }
     if (!index.Find("iw3mp.exe")) {
-        Fail(L"In het databestand staat geen iw3mp.exe.");
+        Fail(L"The data file does not contain iw3mp.exe.");
         return 1;
     }
     if (!SyncCache(datPath, index, cacheDir)) {
         // A running game keeps its files locked; only fail if the game is not there at all.
         if (!util::FileExists(cacheDir + L"\\iw3mp.exe")) {
-            Fail(L"Kan de spelbestanden niet klaarzetten in:\n" + cacheDir);
+            Fail(L"Cannot prepare the game files in:\n" + cacheDir);
             return 1;
         }
     }
@@ -289,6 +311,8 @@ int Launch(const std::vector<std::wstring>& passArgs) {
                       "\ncod4x=" + util::Narrow(cod4xDll) + "\n";
     util::WriteTextFile(cacheDir + L"\\cod4online.ini", ini);
 
+    // From the server tab: join a Steam game or host (read by the mod, see src/mod/steam.cpp).
+    if (!extraIni.empty()) util::WriteTextFile(cacheDir + L"\\cod4online.ini", ini + extraIni);
     SetEnvironmentVariableW(L"SteamAppId", L"480");
     SetEnvironmentVariableW(L"SteamGameId", L"480");
 
@@ -312,7 +336,7 @@ int Launch(const std::vector<std::wstring>& passArgs) {
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(gameExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cacheDir.c_str(), &si,
                         &pi)) {
-        Fail(L"Het spel kan niet gestart worden (fout " + std::to_wstring(GetLastError()) + L").");
+        Fail(L"The game cannot be started (error " + std::to_wstring(GetLastError()) + L").");
         return 1;
     }
     CloseHandle(pi.hThread);
@@ -332,7 +356,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!args.empty() && args[0] == L"--pack") {
         AttachOutput();
         if (args.size() < 2) {
-            std::fprintf(stderr, "Gebruik: --pack <installatiemap> [<modmap>]\n");
+            std::fprintf(stderr, "Usage: --pack <install folder> [<mod folder>]\n");
             return 2;
         }
         const std::wstring exePath = util::ModulePath(nullptr);
@@ -383,7 +407,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         std::string err;
         bool ok = feedback::Send("**Feedback** (launcher v" COD4ONLINE_VERSION ")\n" + util::Narrow(args[1]), zip, &err);
         if (!zip.empty()) DeleteFileW(zip.c_str());
-        std::printf("%s\n", ok ? "verstuurd" : err.c_str());
+        std::printf("%s\n", ok ? "sent" : err.c_str());
         return ok ? 0 : 1;
     }
     if (!args.empty() && args[0] == L"--version") {
@@ -405,6 +429,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         prelauncher::Callbacks cb;
         cb.updates = RunUpdates;
         cb.play = [&args]() { return Launch(args); };
+        cb.playWith = [&args](const std::vector<std::wstring>& extra, const std::string& ini) {
+            std::vector<std::wstring> all = args;
+            all.insert(all.end(), extra.begin(), extra.end());
+            return Launch(all, ini);
+        };
+        cb.steamDll = LauncherSteamDll;
         return prelauncher::Run(cb, COD4ONLINE_VERSION);
     }
     std::string status;

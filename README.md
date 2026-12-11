@@ -8,14 +8,34 @@ Call of Duty 4: Modern Warfare 1.7 als **één `.exe` met één `.dat`**: dubbel
 - **Online met CD-key** op bestaande publieke servers.
 - **Auto-update:** de exe controleert bij elke start de nieuwste release van deze repo. Hij werkt zichzelf bij
   (het CoD-icoon komt er lokaal weer op) en zet nieuwe modbestanden in de `.dat`.
-- **Pre-launcher:** een klein venster met Spelen, CD-key invoeren, update-status, logs openen/zippen en
-  feedback (met logs) sturen. Overslaan kan; houd Shift ingedrukt om het weer te zien. `--play` of
+- **Pre-launcher:** een klein venster met Spelen, CD-key invoeren (vijf vakjes van vier tekens; een hele key plakken
+  verdeelt zich vanzelf), update-status, logs openen/zippen en feedback (met logs) sturen. Overslaan kan; houd Shift ingedrukt om het weer te zien. `--play` of
   spelargumenten (`+connect ...`) starten direct.
 - **Logs:** alles in `My Games\...\logs`, ook `console_mp.log` van de laatste sessie.
 - **Versienummer** klein in het main menu, voor troubleshooting.
 
 Deze repo bevat alleen eigen code: de launcher, de mod-DLL en bouwscripts. Geen spelbestanden van Activision: iedereen bouwt zijn `.exe` en `.dat` uit zijn eigen, legaal gekochte exemplaar.
 De auto-update haalt alleen de eigen launcher en modbestanden uit de releases van deze repo.
+
+## Tabblad SERVERS
+
+In de pre-launcher staat naast **PLAY** een tabblad **SERVERS**. Daar kies je een server en start het spel meteen
+in die match; de serverbrowser van het spel zelf is niet meer nodig.
+
+- **INTERNET**: de lijst van de masterservers (Activision en CoD4x), met naam, map, speltype, spelers en ping.
+- **LAN**: servers op je lokale netwerk.
+- **STEAM**: games van andere cod4-online-spelers via Steam (Spacewar 480), en games waar je Steam-vrienden in zitten,
+  ook als die alleen voor vrienden open staan. Joinen loopt via de Steam-relay, zonder port forwarding.
+- **FAVORITES** en **RECENT**: je eigen lijsten, ook als een server even offline is. Een Steam-host bewaar je op
+  zijn Steam-account, dus die vind je terug als hij weer host. Met **ADDRESS...** voeg je een server toe op ip:poort
+  of hostnaam (ook `connect 1.2.3.4:28960` plakken werkt).
+- **HOST**: kies servernaam, map, speltype, aantal spelers, wachtwoord, hardcore en wie kan joinen (iedereen,
+  alleen Steam-vrienden of alleen op uitnodiging). Je speelt zelf mee op je eigen server.
+- Zoeken op naam of map, lege/volle/met-wachtwoord verbergen, sorteren op elke kolom, rechtsklik voor
+  joinen, favoriet en adres kopiëren.
+
+Bewaard in `My Games\Call of Duty 4 - Modern Warfare`: `favorites.txt`, `recent-servers.txt` en `servers.ini`
+(laatste tab, filters, host-instellingen en eventueel `masters=host:poort;host:poort`).
 
 ## Releases
 
@@ -45,6 +65,12 @@ Linux (cross-compile):
 
 ```sh
 cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake-mingw32.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build
+```
+
+Tests van de serverlijst (packets, adressen, favorieten), native:
+
+```sh
+g++ -std=c++17 -I src tests/serverproto-test.cpp src/launcher/serverproto.cpp -o serverproto-test && ./serverproto-test
 ```
 
 ## De .dat maken

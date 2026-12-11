@@ -30,7 +30,7 @@ FARPROC Real(const char* name) {
         std::wstring path = std::wstring(sys, n) + L"\\d3d9.dll";
         g_realD3D9 = LoadLibraryW(path.c_str());
         if (!g_realD3D9) {
-            MessageBoxW(nullptr, L"Kan de Direct3D 9-bibliotheek van Windows niet laden.", L"cod4-online",
+            MessageBoxW(nullptr, L"Cannot load the Windows Direct3D 9 library.", L"cod4-online",
                         MB_ICONERROR);
             ExitProcess(1);
         }
@@ -150,6 +150,7 @@ void EarlyInit() {
     if (!datPath.empty()) vfs::Install(baseDir, home, datPath);
     registry::Install(home, baseDir);
     net::Install();
+    steam::Configure(ini);
     if (IsIw3mp()) patches::Apply();
     // Real pixels on scaled displays (125%, 150%): sharp image and a window that fits the monitor.
     SetProcessDPIAware();

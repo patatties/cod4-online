@@ -116,7 +116,7 @@ bool Send(const std::string& text, const std::wstring& zipPath, std::string* err
     uc.lpszUrlPath = path;
     uc.dwUrlPathLength = 512;
     if (!WinHttpCrackUrl(g_url.c_str(), 0, 0, &uc)) {
-        *err = "ongeldige webhook";
+        *err = "invalid webhook";
         return false;
     }
     std::string content = text.size() > 1800 ? text.substr(0, 1800) + "..." : text;
@@ -129,7 +129,7 @@ bool Send(const std::string& text, const std::wstring& zipPath, std::string* err
     if (!zipPath.empty()) {
         std::string zip = util::ReadTextFile(zipPath);
         if (zip.size() > 9 * 1024 * 1024) {
-            *err = "logs te groot";
+            *err = "logs too large";
             return false;
         }
         body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"logs.zip\"\r\n"
@@ -143,7 +143,7 @@ bool Send(const std::string& text, const std::wstring& zipPath, std::string* err
         session = WinHttpOpen(L"cod4-online-feedback", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                               WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
-        *err = "geen netwerk";
+        *err = "no network";
         return false;
     }
     WinHttpSetTimeouts(session, 5000, 5000, 60000, 30000);
@@ -164,7 +164,7 @@ bool Send(const std::string& text, const std::wstring& zipPath, std::string* err
     if (conn) WinHttpCloseHandle(conn);
     WinHttpCloseHandle(session);
     const bool ok = status >= 200 && status < 300;
-    if (!ok) *err = status ? "Discord gaf code " + std::to_string(status) : std::string("geen verbinding met Discord");
+    if (!ok) *err = status ? "Discord returned code " + std::to_string(status) : std::string("no connection to Discord");
     util::Log(L"launcher", ok ? "feedback verstuurd" : "feedback versturen mislukt: " + *err);
     return ok;
 }

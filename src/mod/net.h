@@ -18,6 +18,8 @@ uint16_t GamePort();
 // Virtual IPv4 address (host byte order) for a Steam user, assigned on first use.
 uint32_t VirtualIpFor(uint64_t steamId);
 std::string VirtualAddress(uint64_t steamId, uint16_t port);
+// Fixes the virtual address of a Steam user before the game uses it (joining from the launcher).
+void Pin(uint32_t ipHostOrder, uint64_t steamId);
 
 // A packet that arrived over Steam: queue it for the game's socket.
 void Deliver(uint64_t fromSteamId, uint16_t srcPort, uint16_t dstPort, const uint8_t* data, size_t size);

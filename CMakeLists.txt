@@ -30,9 +30,10 @@ add_library(minhook STATIC
 
 # The launcher: "CoD4 MW 1.7.exe"
 add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp src/launcher/brand.cpp src/launcher/prelauncher.cpp src/launcher/feedback.cpp
+               src/launcher/serverstab.cpp src/launcher/browser.cpp src/launcher/serverproto.cpp src/launcher/steamlobby.cpp
                src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "CoD4 MW 1.7")
-target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 gdi32 ${STATIC_FLAGS})
+target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 user32 gdi32 comctl32 uxtheme ws2_32 ${STATIC_FLAGS})
 if(MINGW)
   target_link_options(launcher PRIVATE -municode)
 endif()

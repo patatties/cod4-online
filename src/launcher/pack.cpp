@@ -93,7 +93,7 @@ int PackDat(const std::wstring& installDir, const std::wstring& modDir, const st
     Walk(installDir, installDir, "", files);
     bool hasExe = std::any_of(files.begin(), files.end(), [](const Source& s) { return s.relPath == "iw3mp.exe"; });
     if (!hasExe) {
-        std::fprintf(stderr, "Geen iw3mp.exe gevonden in de installatiemap.\n");
+        std::fprintf(stderr, "No iw3mp.exe found in the install folder.\n");
         return 2;
     }
     if (!modDir.empty()) {
@@ -109,7 +109,7 @@ int PackDat(const std::wstring& installDir, const std::wstring& modDir, const st
     std::wstring tmp = outPath + L".building";
     HANDLE out = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (out == INVALID_HANDLE_VALUE) {
-        std::fprintf(stderr, "Kan %ls niet schrijven.\n", tmp.c_str());
+        std::fprintf(stderr, "Cannot write %ls.\n", tmp.c_str());
         return 3;
     }
     std::vector<char> buf(4 * 1024 * 1024);
@@ -122,7 +122,7 @@ int PackDat(const std::wstring& installDir, const std::wstring& modDir, const st
     for (const Source& s : files) {
         Pad(out, pos);
         if (!CopyInto(out, s.fullPath, s.size, buf)) {
-            std::fprintf(stderr, "Fout bij lezen van %ls\n", s.fullPath.c_str());
+            std::fprintf(stderr, "Error reading %ls\n", s.fullPath.c_str());
             CloseHandle(out);
             DeleteFileW(tmp.c_str());
             return 4;
@@ -143,7 +143,7 @@ int PackDat(const std::wstring& installDir, const std::wstring& modDir, const st
     WriteFile(out, index.data(), static_cast<DWORD>(index.size()), &written, nullptr);
     CloseHandle(out);
     if (!MoveFileExW(tmp.c_str(), outPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        std::fprintf(stderr, "\nKan %ls niet plaatsen.\n", outPath.c_str());
+        std::fprintf(stderr, "\nCannot place %ls.\n", outPath.c_str());
         return 5;
     }
     util::Log(L"launcher", "--pack klaar: " + std::to_string(entries.size()) + " bestanden");
