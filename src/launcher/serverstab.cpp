@@ -36,8 +36,7 @@ const COLORREF kFriend = RGB(120, 190, 230);
 const wchar_t kClass[] = L"cod4online_servers";
 const wchar_t kFormClass[] = L"cod4online_form";
 const wchar_t kTitle[] = L"Call of Duty 4 - Modern Warfare 1.7";
-// The mod gives the Steam host this virtual address (cod4online.ini join_ip), see src/mod/net.cpp.
-const char kJoinIp[] = "127.77.0.2";
+using steamlobby::kJoinIp;
 constexpr int kListTop = 120;  // below the search row and the filter row
 
 constexpr UINT kMsgServer = WM_APP + 20;

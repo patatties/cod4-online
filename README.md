@@ -41,6 +41,33 @@ in die match; de serverbrowser van het spel zelf is niet meer nodig.
 Bewaard in `My Games\Call of Duty 4 - Modern Warfare`: `favorites.txt`, `recent-servers.txt` en `servers.ini`
 (laatste tab, filters, venstergrootte, host-instellingen en eventueel `masters=host:poort;host:poort`).
 
+## Opdrachtregel (voor TwoFly en andere launchers)
+
+Met deze opties slaat de exe de pre-launcher over en gaat meteen naar joinen, hosten of updaten.
+
+| Optie | Wat het doet |
+|---|---|
+| `--play [spelargumenten]` | Start het spel meteen, bijvoorbeeld `--play +connect 1.2.3.4:28960`. |
+| `--join-lobby <lobby-id>` | Joint een cod4-online Steam-lobby (Spacewar 480, tag `game=cod4online`). De launcher vraagt bij Steam zelf de host en Steam-poort op en start het spel zoals een join op het tabblad SERVERS. Is de lobby weg (of Steam niet actief), dan opent de pre-launcher op het tabblad SERVERS. |
+| `--password <wachtwoord>` | Wachtwoord van de server, bij `--join-lobby` of `--play +connect ...`. Komt nooit in een log. |
+| `--lobby-type public\|friends\|private\|none` | Wie mag joinen als je host vanaf de opdrachtregel, naast `--play +set ... +map ...`. Zelfde betekenis als `lobby_type` in `cod4online.ini`: iedereen, alleen Steam-vrienden, alleen op uitnodiging, of `none` (alleen LAN, geen Steam-lobby). Zonder deze optie is het `public`. |
+| `--update-only` | Doet de gewone auto-update (zelfde controles, bestanden en plek als bij een normale start) en stopt dan. Start nooit het spel en toont geen venster of melding, dus werkt ook verborgen. |
+| `--version` | Schrijft het versienummer van de launcher. |
+
+Exitcodes van `--update-only`: `0` = up-to-date of bijgewerkt, `1` = update mislukt (offline, download fout,
+datafile ontbreekt), `2` = updates staan uit (`COD4ONLINE_NOUPDATE=1`). Na een update van de launcher zelf wacht de
+oude exe op de nieuwe en geeft diens exitcode door. Een regel met de uitkomst staat in
+`My Games\Call of Duty 4 - Modern Warfare\logs`. De modversie staat daarna in `My Games\...\mod-version.txt`;
+de launcherversie geeft `--version`.
+
+Voorbeelden:
+
+```
+"CoD4 MW 1.7.exe" --join-lobby 109775241234567890 --password geheim
+"CoD4 MW 1.7.exe" --lobby-type friends --play +set sv_hostname "Peter" +set g_gametype war +map mp_crash
+"CoD4 MW 1.7.exe" --update-only
+```
+
 ## Releases
 
 Elke release bevat `mod-manifest.txt` plus de bestanden die erin staan:

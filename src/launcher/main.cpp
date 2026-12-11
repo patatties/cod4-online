@@ -4,10 +4,14 @@
 //   CoD4 MW 1.7.exe --play [game arguments]   play directly
 //   CoD4 MW 1.7.exe +<game arguments>         play directly
 //   CoD4 MW 1.7.exe --pack <install> [<mod>]  build "<exe name>.dat" from an install
+//   CoD4 MW 1.7.exe --update-only             self-update, then exit (0 ok, 1 failed, 2 updates off)
+//   CoD4 MW 1.7.exe --join-lobby <id> [--password <pw>]   join a cod4-online Steam lobby
+//   CoD4 MW 1.7.exe --lobby-type public|friends|private|none --play +set ... +map ...   host
 #include <windows.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -21,6 +25,7 @@
 #include "feedback.h"
 #include "pack.h"
 #include "prelauncher.h"
+#include "steamlobby.h"
 #include "update.h"
 
 #ifndef COD4ONLINE_VERSION
@@ -221,32 +226,92 @@ std::wstring DatPath() {
     return exePath.substr(0, exePath.find_last_of(L'.')) + L".dat";
 }
 
+// Exit codes of --update-only.
+constexpr int kUpdateOk = 0, kUpdateFailed = 1, kUpdatesOff = 2;
+
 // Checks GitHub: first the launcher itself, then the mod files in the .dat.
-// Returns false when a new launcher has been started and this one must exit.
-bool RunUpdates(std::string* status) {
+// Returns false when a new launcher has been started and this one must exit; with restarted set,
+// that launcher's process handle goes there. *code gets one of the --update-only exit codes.
+bool RunUpdates(std::string* status, int* code = nullptr, void** restarted = nullptr) {
+    int dummy;
+    if (!code) code = &dummy;
+    *code = kUpdateOk;
     const std::wstring myGames = util::MyGamesDir();
     update::Manifest m;
     // Test runs of development builds: COD4ONLINE_NOUPDATE=1 skips the launcher and mod update.
     wchar_t flag[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_NOUPDATE", flag, 8) && flag[0] == L'1') {
         *status = "updates skipped (COD4ONLINE_NOUPDATE)";
+        *code = kUpdatesOff;
         return true;
     }
     if (!update::FetchManifest(&m)) {
         *status = "offline: no update check";
+        *code = kUpdateFailed;
         return true;
     }
     if (!m.feedbackUrl.empty()) feedback::SetWebhookUrl(m.feedbackUrl);
-    update::SelfResult self = update::SelfUpdate(m, myGames + L"\\cache\\iw3mp.exe", COD4ONLINE_VERSION);
+    update::SelfResult self =
+        update::SelfUpdate(m, myGames + L"\\cache\\iw3mp.exe", COD4ONLINE_VERSION, restarted);
     if (self == update::SelfResult::Restarting) return false;
     const std::wstring datPath = DatPath();
     *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "data file missing";
+    if (*status != "mod is up-to-date" && status->rfind("mod updated", 0) != 0) *code = kUpdateFailed;
     if (prelauncher::Cod4xEnabled()) {
         std::string c = update::ApplyCod4x(m, myGames);
         if (!c.empty()) *status += ", " + c;
+        if (c.find("failed") != std::string::npos || c.find("could not") != std::string::npos) *code = kUpdateFailed;
     }
-    if (self == update::SelfResult::Failed) *status += ", launcher update failed (see logs)";
+    if (self == update::SelfResult::Failed) {
+        *status += ", launcher update failed (see logs)";
+        *code = kUpdateFailed;
+    }
     return true;
+}
+
+// --update-only: the normal self-update, then exit. No window and no message box, so it also
+// works started hidden. A self-update restarts the new launcher with the same command line;
+// this one waits for it and passes its exit code on.
+int UpdateOnly() {
+    std::string status;
+    int code = kUpdateOk;
+    void* restarted = nullptr;
+    if (!RunUpdates(&status, &code, &restarted)) {
+        DWORD rc = kUpdateFailed;
+        if (restarted) {
+            if (WaitForSingleObject(restarted, 10 * 60 * 1000) != WAIT_OBJECT_0 || !GetExitCodeProcess(restarted, &rc))
+                rc = kUpdateFailed;
+            CloseHandle(restarted);
+        }
+        util::Log(L"launcher", "--update-only: nieuwe launcher gestart, exitcode " + std::to_string(rc));
+        return static_cast<int>(rc);
+    }
+    util::Log(L"launcher", "--update-only: " + status + " (exitcode " + std::to_string(code) + ", " +
+                               (code == kUpdateOk ? "up-to-date of bijgewerkt" : code == kUpdatesOff ? "updates uit"
+                                                                                                    : "mislukt") +
+                               ")");
+    return code;
+}
+
+// Removes "<name>" from args; true when it was there.
+bool TakeFlag(std::vector<std::wstring>& args, const wchar_t* name) {
+    for (size_t i = 0; i < args.size(); ++i)
+        if (args[i] == name) {
+            args.erase(args.begin() + i);
+            return true;
+        }
+    return false;
+}
+
+// Removes "<name> <value>" from args; true when it was there (value may be empty when missing).
+bool TakeValue(std::vector<std::wstring>& args, const wchar_t* name, std::wstring* value) {
+    for (size_t i = 0; i < args.size(); ++i)
+        if (args[i] == name) {
+            *value = i + 1 < args.size() ? args[i + 1] : std::wstring();
+            args.erase(args.begin() + i, args.begin() + std::min(args.size(), i + 2));
+            return true;
+        }
+    return false;
 }
 
 // Keeps the console log of the last game session next to the other logs.
@@ -449,17 +514,61 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     util::Log(L"launcher", std::string("start, versie ") + COD4ONLINE_VERSION);
     update::CleanupOldLauncher();
+
+    // Command-line switches for other launchers (TwoFly); see the README.
+    if (TakeFlag(args, L"--update-only")) return UpdateOnly();
     CollectGameLog(util::MyGamesDir());
+
+    std::wstring password, lobbyType, joinLobby;
+    // A password never goes to a log; it reaches the game as "+set password".
+    if (TakeValue(args, L"--password", &password) && !password.empty())
+        args.insert(args.begin(), {L"+set", L"password", password});
+    std::string extraIni;
+    if (TakeValue(args, L"--lobby-type", &lobbyType)) {
+        // Same meaning as lobby_type in cod4online.ini (src/mod/steam.cpp); none = LAN only.
+        if (lobbyType == L"public" || lobbyType == L"friends" || lobbyType == L"private" || lobbyType == L"none") {
+            extraIni += "lobby_type=" + util::Narrow(lobbyType) + "\n";
+            util::Log(L"launcher", "--lobby-type " + util::Narrow(lobbyType));
+        } else {
+            util::Log(L"launcher", "--lobby-type onbekend, genegeerd: " + util::Narrow(lobbyType));
+        }
+    }
+    bool openServers = false;
+    if (TakeValue(args, L"--join-lobby", &joinLobby)) {
+        const unsigned long long id = std::wcstoull(joinLobby.c_str(), nullptr, 10);
+        steamlobby::LobbyInfo info;
+        std::string why;
+        if (steamlobby::Lookup(LauncherSteamDll(), id, 10000, &info, &why)) {
+            util::Log(L"launcher", "--join-lobby " + std::to_string(id) + ": host " + std::to_string(info.owner) +
+                                       " poort " + std::to_string(info.port) + " (" + info.name + ")");
+            if (info.password && password.empty())
+                util::Log(L"launcher", "--join-lobby: lobby heeft een wachtwoord en --password ontbreekt");
+            extraIni += "join_lobby=" + std::to_string(id) + "\njoin_steam=" + std::to_string(info.owner) +
+                        "\njoin_ip=" + steamlobby::kJoinIp + "\n";
+            args.erase(std::remove(args.begin(), args.end(), std::wstring(L"--play")), args.end());
+            args.insert(args.begin(), L"--play");
+            args.insert(args.end(), {L"+connect", util::Widen(std::string(steamlobby::kJoinIp) + ":" +
+                                                              std::to_string(info.port))});
+        } else {
+            // Never a dead end: the SERVERS tab shows what can be joined right now.
+            util::Log(L"launcher", "--join-lobby " + util::Narrow(joinLobby) + " niet gelukt (" + why +
+                                       "), tabblad SERVERS wordt geopend");
+            openServers = true;
+            args.clear();
+        }
+    }
 
     // Game arguments (or --play) start the game directly; otherwise the pre-launcher opens,
     // unless the user chose to skip it (holding Shift shows it anyway).
     bool direct = !args.empty();
     if (direct && args[0] == L"--play") args.erase(args.begin());
-    if (!direct && prelauncher::SkipRequested() && !(GetAsyncKeyState(VK_SHIFT) & 0x8000)) direct = true;
+    if (!direct && !openServers && prelauncher::SkipRequested() && !(GetAsyncKeyState(VK_SHIFT) & 0x8000))
+        direct = true;
     if (!direct) {
+        if (openServers) SetEnvironmentVariableW(L"COD4ONLINE_TAB", L"servers");
         prelauncher::Callbacks cb;
-        cb.updates = RunUpdates;
-        cb.play = [&args]() { return Launch(args); };
+        cb.updates = [](std::string* status) { return RunUpdates(status); };
+        cb.play = [&args, &extraIni]() { return Launch(args, extraIni); };
         cb.playWith = [&args](const std::vector<std::wstring>& extra, const std::string& ini) {
             std::vector<std::wstring> all = args;
             all.insert(all.end(), extra.begin(), extra.end());
@@ -470,5 +579,5 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     std::string status;
     if (!RunUpdates(&status)) return 0;
-    return Launch(args);
+    return Launch(args, extraIni);
 }

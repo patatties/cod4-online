@@ -176,7 +176,8 @@ void CleanupOldLauncher() {
     DeleteFileW((exe + L".new").c_str());
 }
 
-SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const std::string& currentVersion) {
+SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const std::string& currentVersion,
+                      void** restarted) {
     if (m.launcher.version.empty() || m.launcher.version == currentVersion) return SelfResult::NotNeeded;
     // Development builds and a just-updated launcher never replace themselves (no update loops).
     if (currentVersion.find("-dev") != std::string::npos) return SelfResult::NotNeeded;
@@ -223,7 +224,8 @@ SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const s
         return SelfResult::Failed;  // the new exe is in place and runs next time
     }
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (restarted) *restarted = pi.hProcess;
+    else CloseHandle(pi.hProcess);
     return SelfResult::Restarting;
 }
 

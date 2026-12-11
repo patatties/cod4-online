@@ -285,4 +285,68 @@ void Stop() {
 
 bool Ready() { return g_ready; }
 
+bool Lookup(const std::wstring& dllPath, u64 lobby, int timeoutMs, LobbyInfo* out, std::string* why) {
+    if (g_started) {
+        *why = "Steam worker already running";
+        return false;
+    }
+    if (!lobby) {
+        *why = "no lobby id";
+        return false;
+    }
+    if (dllPath.empty() || !Load(dllPath)) {
+        *why = "steam_api.dll is missing or too old";
+        return false;
+    }
+    if (!Init()) {
+        *why = "Steam is not running or not logged in";
+        return false;
+    }
+    // Lobby data may already be known; otherwise wait for LobbyDataUpdate_t (lobby == member).
+    bool known = !Data(lobby, "game").empty();
+    bool gone = false;
+    if (!known && !a.SteamAPI_ISteamMatchmaking_RequestLobbyData(g_mm, lobby)) gone = true;
+    const ULONGLONG until = GetTickCount64() + static_cast<ULONGLONG>(timeoutMs);
+    while (!known && !gone && GetTickCount64() < until) {
+        a.SteamAPI_ManualDispatch_RunFrame(g_pipe);
+        CallbackMsg m;
+        while (a.SteamAPI_ManualDispatch_GetNextCallback(g_pipe, &m)) {
+            if (m.callback == kLobbyDataUpdate && m.paramSize >= 17) {
+                u64 l, member;
+                std::memcpy(&l, m.param, 8);
+                std::memcpy(&member, m.param + 8, 8);
+                if (l == lobby && member == lobby) {
+                    if (m.param[16]) known = true;
+                    else gone = true;
+                }
+            }
+            a.SteamAPI_ManualDispatch_FreeLastCallback(g_pipe);
+        }
+        if (!known && !gone) Sleep(30);
+    }
+    bool ok = false;
+    if (!known) {
+        *why = gone ? "lobby no longer exists" : "no answer from Steam in time";
+    } else if (Data(lobby, "game") != kGameTag) {
+        *why = "not a cod4-online lobby";
+    } else {
+        u64 owner = std::strtoull(Data(lobby, "owner").c_str(), nullptr, 10);
+        if (!owner) owner = a.SteamAPI_ISteamMatchmaking_GetLobbyOwner(g_mm, lobby);
+        const int port = std::atoi(Data(lobby, "port").c_str());
+        if (!owner || port <= 0 || port > 65535) {
+            *why = "lobby has no host or port (not hosting right now)";
+        } else if (owner == g_self) {
+            *why = "this is your own lobby";
+        } else {
+            out->owner = owner;
+            out->port = static_cast<unsigned short>(port);
+            out->password = Data(lobby, "pw") == "1";
+            out->name = serverproto::StripColors(Data(lobby, "host"));
+            ok = true;
+        }
+    }
+    a.SteamAPI_Shutdown();
+    return ok;
+}
+
 }  // namespace steamlobby
