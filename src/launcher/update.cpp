@@ -8,6 +8,7 @@
 //   file <sha256-hex> <size> <path-in-dat> <asset-name>
 //   launcher <x.y.z> <sha256-hex> <size> <asset-name>
 //   feedback <discord-webhook-url>          (optional, replaces the built-in one)
+//   cod4x <version> <sha256-hex> <size> <dll-name> <path on github.com under /callofduty4x/CoD4x_Client_pub/releases/download/>
 //
 // The launcher asset is our own code only (no game icon); the icon is added locally.
 #include "update.h"
@@ -135,6 +136,13 @@ bool FetchManifest(Manifest* m) {
             if (f.sha256.size() == 64 && f.path.rfind("__mod__\\", 0) == 0 && f.path.find("..") == std::string::npos &&
                 SafeAssetName(f.asset))
                 m->files.push_back(f);
+        } else if (kind == "cod4x") {
+            Cod4xAsset c;
+            ls >> c.version >> c.sha256 >> c.size >> c.name >> c.path;
+            if (c.sha256.size() == 64 && c.size > 0 && SafeAssetName(c.name) && SafeAssetName(c.version) &&
+                c.path.rfind("/callofduty4x/CoD4x_Client_pub/releases/download/", 0) == 0 &&
+                c.path.find("..") == std::string::npos && c.path.find_first_of(" ?#%\\") == std::string::npos)
+                m->cod4x = c;
         } else if (kind == "feedback") {
             ls >> m->feedbackUrl;
         } else if (kind == "launcher") {
@@ -202,6 +210,45 @@ SelfResult SelfUpdate(const Manifest& m, const std::wstring& iconSource, const s
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return SelfResult::Restarting;
+}
+
+std::string ApplyCod4x(const Manifest& m, const std::wstring& myGames) {
+    const Cod4xAsset& c = m.cod4x;
+    if (c.name.empty()) return {};
+    const std::wstring dir = myGames + L"\\cod4x";
+    const std::wstring dll = dir + L"\\" + util::Widen(c.name);
+    std::string have = util::ReadTextFile(dll);
+    if (have.size() == c.size && Sha256Hex(have.data(), have.size()) == c.sha256) {
+        util::WriteTextFile(dir + L"\\pinned.txt", c.sha256 + " " + c.name + " " + c.version + "\n");
+        return "CoD4x " + c.version;
+    }
+    std::string body;
+    if (!HttpGet(util::Widen(c.path), &body, 64 * 1024 * 1024) || body.size() != c.size ||
+        Sha256Hex(body.data(), body.size()) != c.sha256) {
+        util::Log(L"update", "CoD4x-download mislukt of hash klopt niet, CoD4x niet bijgewerkt");
+        return "CoD4x-download mislukt";
+    }
+    util::CreateDirs(dir);
+    if (!util::WriteTextFile(dll, body)) return "CoD4x kan niet opgeslagen worden";
+    util::WriteTextFile(dir + L"\\pinned.txt", c.sha256 + " " + c.name + " " + c.version + "\n");
+    util::Log(L"update", "CoD4x " + c.version + " opgehaald");
+    return "CoD4x " + c.version + " opgehaald";
+}
+
+std::wstring VerifiedCod4x(const std::wstring& myGames, std::string* version) {
+    const std::wstring dir = myGames + L"\\cod4x";
+    std::istringstream pin(util::ReadTextFile(dir + L"\\pinned.txt"));
+    std::string sha, name, ver;
+    pin >> sha >> name >> ver;
+    if (sha.size() != 64 || !SafeAssetName(name)) return {};
+    const std::wstring dll = dir + L"\\" + util::Widen(name);
+    std::string have = util::ReadTextFile(dll);
+    if (have.empty() || Sha256Hex(have.data(), have.size()) != sha) {
+        util::Log(L"launcher", "CoD4x-dll klopt niet met de vastgezette hash, wordt niet geladen");
+        return {};
+    }
+    if (version) *version = ver;
+    return dll;
 }
 
 std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::wstring& myGames) {
