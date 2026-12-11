@@ -355,11 +355,11 @@ void OnLobbyEntered(u64 lobby) {
     util::Log(L"mod", "steam: lobby binnen, host bereikbaar op " + addr);
     if (lobby == g_joinOnStart) {  // started from the launcher: the game is already connecting
         g_joinOnStart = 0;
-        SetNotice(L"Verbinden met " + util::Widen(name ? name : "host") + L" via Steam...");
+        SetNotice(L"Connecting to " + util::Widen(name ? name : "host") + L" via Steam...");
         return;
     }
-    SetNotice(L"Uitnodiging van " + util::Widen(name ? name : "vriend") +
-              L": open Join Game → Local en kies de server, of typ in de console: connect " + util::Widen(addr));
+    SetNotice(L"Invite from " + util::Widen(name ? name : "friend") +
+              L": open Join Game → Local and pick the server, or type in the console: connect " + util::Widen(addr));
     g_refreshWanted = true;
 }
 

@@ -43,7 +43,7 @@ constexpr UINT kMsgSteamStatus = WM_APP + 23;
 constexpr UINT_PTR kTimerRebuild = 1;
 
 enum View { kViewInternet, kViewLan, kViewSteam, kViewFavorites, kViewRecent, kViewCount };
-const wchar_t* const kViewNames[kViewCount] = {L"INTERNET", L"LAN", L"STEAM", L"FAVORIETEN", L"RECENT"};
+const wchar_t* const kViewNames[kViewCount] = {L"INTERNET", L"LAN", L"STEAM", L"FAVORITES", L"RECENT"};
 const char* const kViewKeys[kViewCount] = {"internet", "lan", "steam", "favorites", "recent"};
 
 enum : int {
@@ -309,7 +309,7 @@ bool RunForm(HWND owner, const wchar_t* title, const wchar_t* okText, std::vecto
     }
     y += 6;
     MakeButton(hwnd, okText, IDOK, 20, y, 190, 42, kPrimary);
-    MakeButton(hwnd, L"ANNULEREN", IDCANCEL, width - 20 - 190, y, 190, 42, 0);
+    MakeButton(hwnd, L"CANCEL", IDCANCEL, width - 20 - 190, y, 190, 42, 0);
     y += 42 + 18;
     RECT r{0, 0, S(width), S(y)};
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_DLGMODALFRAME);
@@ -495,7 +495,7 @@ const Server* Selected() {
 
 void UpdateButtons() {
     const Server* s = Selected();
-    SetWindowTextW(p->favButton, s && IsFavorite(s->key) ? L"FAVORIET WEG" : L"FAVORIET");
+    SetWindowTextW(p->favButton, s && IsFavorite(s->key) ? L"UNFAVORITE" : L"FAVORITE");
     EnableWindow(p->favButton, s != nullptr);
     EnableWindow(p->joinButton, s != nullptr && p->ready);
 }
@@ -518,12 +518,12 @@ std::wstring CellText(const Server& s, int col) {
         if (s.sources & serverproto::kSteam) return L"Steam";
         return s.ping >= 0 && s.responded ? std::to_wstring(s.ping) : L"—";
     case kColVia: {
-        if (!s.friendName.empty()) return L"vriend: " + W(s.friendName);
+        if (!s.friendName.empty()) return L"friend: " + W(s.friendName);
         if (s.sources & serverproto::kSteam) return L"Steam";
         if (s.sources & serverproto::kLan) return L"LAN";
         if (s.sources & serverproto::kCod4xMaster) return L"CoD4x";
         if (s.sources & serverproto::kInternet) return L"Internet";
-        return s.responded ? L"adres" : L"geen antwoord";
+        return s.responded ? L"address" : L"no reply";
     }
     }
     return L"";
@@ -575,23 +575,23 @@ void Refresh(int v) {
     switch (v) {
     case kViewInternet:
         Forget(serverproto::kInternet);
-        SetStatus(v, "serverlijst ophalen bij de masterservers...");
+        SetStatus(v, "getting the server list from the master servers...");
         p->jobInternet = p->engine->Internet(Masters());
         break;
     case kViewLan:
         Forget(serverproto::kLan);
-        SetStatus(v, "zoeken op het lokale netwerk...");
+        SetStatus(v, "searching the local network...");
         p->jobLan = p->engine->Lan();
         break;
     case kViewSteam:
         if (!p->steamStarted) break;
         Forget(serverproto::kSteam);
-        if (steamlobby::Ready()) SetStatus(v, "Steam-games zoeken...");
+        if (steamlobby::Ready()) SetStatus(v, "looking for Steam games...");
         steamlobby::Refresh();
         break;
     case kViewFavorites:
     case kViewRecent:
-        SetStatus(v, "servers vragen...");
+        SetStatus(v, "asking servers...");
         QuerySaved();
         steamlobby::Refresh();
         break;
@@ -652,20 +652,20 @@ void ToggleFavorite(const Server& s) {
 
 void Join(const Server& s) {
     if (!p->ready || !p->hooks.ready()) {
-        MessageBoxW(p->hwnd, L"Even wachten: de update-controle is nog bezig.", kTitle, MB_ICONINFORMATION);
+        MessageBoxW(p->hwnd, L"One moment: the update check is still running.", kTitle, MB_ICONINFORMATION);
         return;
     }
     const bool steam = s.key.rfind("steam:", 0) == 0;
     if (steam && (!s.lobby || !s.owner || !s.steamPort)) {
         MessageBoxW(p->hwnd,
-                    L"Deze Steam-game is nu niet te zien. Als de host weer speelt, verschijnt hij onder STEAM.",
+                    L"This Steam game is not visible right now. When the host plays again, it shows up under STEAM.",
                     kTitle, MB_ICONINFORMATION);
         return;
     }
     std::vector<std::wstring> args;
     if (s.password) {
-        std::vector<Field> f = {{Field::Password, L"WACHTWOORD"}};
-        if (!RunForm(p->hwnd, L"Wachtwoord", L"JOINEN", f, L"Deze server heeft een wachtwoord.")) return;
+        std::vector<Field> f = {{Field::Password, L"PASSWORD"}};
+        if (!RunForm(p->hwnd, L"Password", L"JOIN", f, L"This server has a password.")) return;
         std::string pw = Clean(f[0].text);
         if (!pw.empty()) args.insert(args.end(), {L"+set", L"password", W(pw)});
     }
@@ -679,8 +679,8 @@ void Join(const Server& s) {
         const bool lan = (s.sources & serverproto::kLan) || serverproto::IsPrivateAddress(addr);
         if (!lan && cdkey::Load(p->myGames).size() < 20) {
             if (MessageBoxW(p->hwnd,
-                            L"Je hebt nog geen CD-key ingesteld. Internetservers weigeren je zonder geldige key.\n\n"
-                            L"Vul je key in op het tabblad SPELEN. Toch verbinden?",
+                            L"You have not set a CD key yet. Internet servers refuse you without a valid key.\n\n"
+                            L"Enter your key on the PLAY tab. Connect anyway?",
                             kTitle, MB_ICONWARNING | MB_YESNO) != IDYES)
                 return;
         }
@@ -698,20 +698,20 @@ void Join(const Server& s) {
 
 void JoinAddress() {
     std::vector<Field> f = {
-        {Field::Text, L"ADRES (IP:POORT OF HOSTNAAM)"},
-        {Field::Password, L"WACHTWOORD (ALS DE SERVER ER EEN HEEFT)"},
-        {Field::Check, L"Opslaan als favoriet"},
-        {Field::Check, L"Nu verbinden"},
+        {Field::Text, L"ADDRESS (IP:PORT OR HOST NAME)"},
+        {Field::Password, L"PASSWORD (IF THE SERVER HAS ONE)"},
+        {Field::Check, L"Save as favorite"},
+        {Field::Check, L"Connect now"},
     };
     f[2].on = p->current == kViewFavorites;
     f[3].on = true;
-    if (!RunForm(p->hwnd, L"Verbinden met adres", L"OK", f,
-                 L"Bijvoorbeeld 192.168.1.10 of play.example.org:28961. Zonder poort wordt 28960 gebruikt."))
+    if (!RunForm(p->hwnd, L"Connect to address", L"OK", f,
+                 L"For example 192.168.1.10 or play.example.org:28961. Without a port, 28960 is used."))
         return;
     std::string host;
     uint16_t port;
     if (!serverproto::ParseAddress(util::Narrow(f[0].text), &host, &port)) {
-        MessageBoxW(p->hwnd, L"Dat adres begrijp ik niet. Gebruik ip:poort of een hostnaam.", kTitle, MB_ICONWARNING);
+        MessageBoxW(p->hwnd, L"That address is not valid. Use ip:port or a host name.", kTitle, MB_ICONWARNING);
         return;
     }
     Server s;
@@ -734,12 +734,12 @@ void JoinAddress() {
         const bool lan = serverproto::IsPrivateAddress(s.key);
         if (!lan && cdkey::Load(p->myGames).size() < 20 &&
             MessageBoxW(p->hwnd,
-                        L"Je hebt nog geen CD-key ingesteld. Internetservers weigeren je zonder geldige key.\n\n"
-                        L"Toch verbinden?",
+                        L"You have not set a CD key yet. Internet servers refuse you without a valid key.\n\n"
+                        L"Connect anyway?",
                         kTitle, MB_ICONWARNING | MB_YESNO) != IDYES)
             return;
         if (!p->ready) {
-            MessageBoxW(p->hwnd, L"Even wachten: de update-controle is nog bezig.", kTitle, MB_ICONINFORMATION);
+            MessageBoxW(p->hwnd, L"One moment: the update check is still running.", kTitle, MB_ICONINFORMATION);
             return;
         }
         args.insert(args.end(), {L"+connect", W(s.key)});
@@ -752,46 +752,46 @@ void JoinAddress() {
 
 void Host() {
     if (!p->ready) {
-        MessageBoxW(p->hwnd, L"Even wachten: de update-controle is nog bezig.", kTitle, MB_ICONINFORMATION);
+        MessageBoxW(p->hwnd, L"One moment: the update check is still running.", kTitle, MB_ICONINFORMATION);
         return;
     }
     const auto& maps = serverproto::Maps();
     const auto& types = serverproto::GameTypes();
     const std::vector<int> sizes = {2, 4, 6, 8, 10, 12, 14, 16, 18, 24, 32};
-    wchar_t user[64] = L"Speler";
+    wchar_t user[64] = L"Player";
     DWORD n = 64;
     GetUserNameW(user, &n);
 
     std::vector<Field> f(7);
-    f[0] = {Field::Text, L"SERVERNAAM"};
+    f[0] = {Field::Text, L"SERVER NAME"};
     f[0].text = W(IniValue("host_name", util::Narrow(user) + "'s server"));
     f[1] = {Field::Combo, L"MAP"};
     for (size_t i = 0; i < maps.size(); ++i) {
         f[1].options.push_back(W(maps[i].label));
         if (IniValue("host_map", "mp_crash") == maps[i].id) f[1].sel = static_cast<int>(i);
     }
-    f[2] = {Field::Combo, L"SPELTYPE"};
+    f[2] = {Field::Combo, L"GAME TYPE"};
     for (size_t i = 0; i < types.size(); ++i) {
         f[2].options.push_back(W(types[i].label));
         if (IniValue("host_gametype", "war") == types[i].id) f[2].sel = static_cast<int>(i);
     }
-    f[3] = {Field::Combo, L"MAXIMAAL AANTAL SPELERS"};
+    f[3] = {Field::Combo, L"MAX PLAYERS"};
     for (size_t i = 0; i < sizes.size(); ++i) {
         f[3].options.push_back(std::to_wstring(sizes[i]));
         if (std::atoi(IniValue("host_max", "12").c_str()) == sizes[i]) f[3].sel = static_cast<int>(i);
     }
-    f[4] = {Field::Password, L"WACHTWOORD (LEEG = GEEN)"};
-    f[5] = {Field::Combo, L"WIE KAN JOINEN"};
-    f[5].options = {L"Iedereen: zichtbaar onder STEAM en op LAN",
-                    L"Alleen Steam-vrienden (en LAN)",
-                    L"Alleen op uitnodiging via Steam (en LAN)"};
+    f[4] = {Field::Password, L"PASSWORD (EMPTY = NONE)"};
+    f[5] = {Field::Combo, L"WHO CAN JOIN"};
+    f[5].options = {L"Everyone: listed under STEAM and on LAN",
+                    L"Steam friends only (and LAN)",
+                    L"Invite only via Steam (and LAN)"};
     const std::string vis = IniValue("host_visibility", "public");
     f[5].sel = vis == "friends" ? 1 : vis == "private" ? 2 : 0;
     f[6] = {Field::Check, L"Hardcore"};
     f[6].on = IniValue("host_hardcore", "0") == "1";
-    if (!RunForm(p->hwnd, L"Server hosten", L"HOSTEN", f,
-                 L"Je speelt zelf mee op je eigen server. Steam-spelers verbinden via de Steam-relay, dus port forwarding "
-                 L"is niet nodig. Spelers buiten Steam joinen via je IP en poort 28960 (dan wel port forwarding)."))
+    if (!RunForm(p->hwnd, L"Host a server", L"HOST", f,
+                 L"You play on your own server. Steam players connect through the Steam relay, so no port forwarding "
+                 L"is needed. Players outside Steam join on your IP and port 28960 (that does need port forwarding)."))
         return;
     std::string name = Clean(f[0].text);
     if (name.empty()) name = util::Narrow(user) + "'s server";
@@ -830,9 +830,9 @@ void ContextMenu(int x, int y) {
     const Server* s = Selected();
     if (!s) return;
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, kIdMenuJoin, L"Joinen");
-    AppendMenuW(m, MF_STRING, kIdMenuFavorite, IsFavorite(s->key) ? L"Uit favorieten" : L"Als favoriet opslaan");
-    if (s->key.rfind("steam:", 0) != 0) AppendMenuW(m, MF_STRING, kIdMenuCopy, L"Adres kopiëren (connect ...)");
+    AppendMenuW(m, MF_STRING, kIdMenuJoin, L"Join");
+    AppendMenuW(m, MF_STRING, kIdMenuFavorite, IsFavorite(s->key) ? L"Remove from favorites" : L"Save as favorite");
+    if (s->key.rfind("steam:", 0) != 0) AppendMenuW(m, MF_STRING, kIdMenuCopy, L"Copy address (connect ...)");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, p->hwnd, nullptr);
     DestroyMenu(m);
     s = Selected();
@@ -852,14 +852,14 @@ void PaintPage(HWND hwnd) {
     GetClientRect(hwnd, &client);
     FillRect(dc, &client, p->theme.bg);
     std::wstring status = W(p->status[p->current]);
-    std::wstring count = std::to_wstring(p->view.size()) + L" in de lijst";
-    if (!p->ready) status = L"wachten op de update-controle...";
+    std::wstring count = std::to_wstring(p->view.size()) + L" listed";
+    if (!p->ready) status = L"waiting for the update check...";
     if (p->view.empty() && status.empty()) {
         switch (p->current) {
-        case kViewFavorites: status = L"Nog geen favorieten: kies een server en klik FAVORIET, of gebruik ADRES."; break;
-        case kViewRecent: status = L"Hier komen de servers waar je vanuit deze lijst mee verbonden bent."; break;
-        case kViewSteam: status = L"Geen Steam-games: host er zelf een, of vraag een vriend om te hosten."; break;
-        case kViewLan: status = L"Geen servers op je lokale netwerk gevonden."; break;
+        case kViewFavorites: status = L"No favorites yet: pick a server and click FAVORITE, or use ADDRESS."; break;
+        case kViewRecent: status = L"Servers you joined from this list show up here."; break;
+        case kViewSteam: status = L"No Steam games: host one yourself, or ask a friend to host."; break;
+        case kViewLan: status = L"No servers found on your local network."; break;
         default: break;
         }
     }
@@ -1068,12 +1068,12 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
     p->search = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, S(24), S(50),
                                 S(280), S(26), hwnd, reinterpret_cast<HMENU>(kIdSearch), inst, nullptr);
     SendMessageW(p->search, WM_SETFONT, reinterpret_cast<WPARAM>(theme.text), TRUE);
-    SendMessageW(p->search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Zoek op naam, map of speltype"));
-    p->hideEmpty = MakeButton(hwnd, L"Lege verbergen", kIdHideEmpty, 324, 51, 140, 24,
+    SendMessageW(p->search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search by name, map or game type"));
+    p->hideEmpty = MakeButton(hwnd, L"Hide empty", kIdHideEmpty, 324, 51, 140, 24,
                               kCheck | (IniValue("hide_empty", "0") == "1" ? kOn : 0));
-    p->hideFull = MakeButton(hwnd, L"Volle verbergen", kIdHideFull, 474, 51, 140, 24,
+    p->hideFull = MakeButton(hwnd, L"Hide full", kIdHideFull, 474, 51, 140, 24,
                              kCheck | (IniValue("hide_full", "0") == "1" ? kOn : 0));
-    p->hidePassword = MakeButton(hwnd, L"Met wachtwoord verbergen", kIdHidePassword, 624, 51, 220, 24,
+    p->hidePassword = MakeButton(hwnd, L"Hide password-protected", kIdHidePassword, 624, 51, 220, 24,
                                  kCheck | (IniValue("hide_password", "0") == "1" ? kOn : 0));
 
     const int listTop = 86, listBottom = H96 - 64;
@@ -1094,7 +1094,7 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
         int width;
         int fmt;
     } cols[kColCount] = {{L"★", 30, LVCFMT_CENTER},  {L"Server", 318, LVCFMT_LEFT}, {L"Map", 110, LVCFMT_LEFT},
-                         {L"Speltype", 150, LVCFMT_LEFT}, {L"Spelers", 70, LVCFMT_RIGHT}, {L"Ping", 60, LVCFMT_RIGHT},
+                         {L"Game type", 150, LVCFMT_LEFT}, {L"Players", 70, LVCFMT_RIGHT}, {L"Ping", 60, LVCFMT_RIGHT},
                          {L"Via", 110, LVCFMT_LEFT}};
     for (int i = 0; i < kColCount; ++i) {
         LVCOLUMNW c{};
@@ -1107,11 +1107,11 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
     }
 
     const int by = H96 - 54;
-    p->joinButton = MakeButton(hwnd, L"JOINEN", kIdJoin, 24, by, 170, 44, kPrimary);
-    MakeButton(hwnd, L"HOSTEN", kIdHost, 204, by, 140, 44, 0);
-    p->favButton = MakeButton(hwnd, L"FAVORIET", kIdFavorite, 354, by, 150, 44, 0);
-    MakeButton(hwnd, L"ADRES...", kIdAddress, 514, by, 130, 44, 0);
-    MakeButton(hwnd, L"VERNIEUWEN", kIdRefresh, W96 - 24 - 150, by, 150, 44, 0);
+    p->joinButton = MakeButton(hwnd, L"JOIN", kIdJoin, 24, by, 170, 44, kPrimary);
+    MakeButton(hwnd, L"HOST", kIdHost, 204, by, 140, 44, 0);
+    p->favButton = MakeButton(hwnd, L"FAVORITE", kIdFavorite, 354, by, 150, 44, 0);
+    MakeButton(hwnd, L"ADDRESS...", kIdAddress, 514, by, 130, 44, 0);
+    MakeButton(hwnd, L"REFRESH", kIdRefresh, W96 - 24 - 150, by, 150, 44, 0);
 
     std::string v = IniValue("view", "internet");
     int view = kViewInternet;
@@ -1129,9 +1129,9 @@ void OnReady() {
     if (!dll.empty()) {
         steamlobby::Start(dll, p->hwnd, kMsgSteamServer, kMsgSteamStatus);
         p->steamStarted = true;
-        SetStatus(kViewSteam, "verbinden met Steam...");
+        SetStatus(kViewSteam, "connecting to Steam...");
     } else {
-        SetStatus(kViewSteam, "steam_api.dll niet gevonden in het databestand");
+        SetStatus(kViewSteam, "steam_api.dll not found in the data file");
     }
     QuerySaved();
     if (IsWindowVisible(p->hwnd)) Refresh(p->current);

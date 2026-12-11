@@ -196,11 +196,11 @@ bool PostLobby(u64 lobby, const std::string& friendName) {
 
 void Worker(std::wstring dllPath) {
     if (!Load(dllPath)) {
-        Status("Steam: steam_api.dll ontbreekt of is te oud");
+        Status("Steam: steam_api.dll is missing or too old");
         return;
     }
     if (!Init()) {
-        Status("Steam draait niet of je bent niet ingelogd: start Steam om Steam-games te zien");
+        Status("Steam is not running or you are not logged in: start Steam to see Steam games");
         return;
     }
     g_ready = true;
@@ -245,8 +245,8 @@ void Worker(std::wstring dllPath) {
                     int shown = 0;
                     for (unsigned i = 0; i < count && !failed; ++i)
                         shown += PostLobby(a.SteamAPI_ISteamMatchmaking_GetLobbyByIndex(g_mm, static_cast<int>(i)), "");
-                    Status(std::to_string(shown) + (shown == 1 ? " Steam-game" : " Steam-games") +
-                           (friendHits ? ", " + std::to_string(friendHits) + " via vrienden" : std::string()));
+                    Status(std::to_string(shown) + (shown == 1 ? " Steam game" : " Steam games") +
+                           (friendHits ? ", " + std::to_string(friendHits) + " via friends" : std::string()));
                 }
             } else if (m.callback == kLobbyDataUpdate) {
                 u64 lobby, member;

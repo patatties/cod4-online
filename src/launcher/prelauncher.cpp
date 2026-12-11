@@ -44,7 +44,7 @@ struct State {
     Callbacks cb;
     std::string launcherVersion;
     std::wstring myGames;
-    std::string updateStatus = "controleren op updates...";
+    std::string updateStatus = "checking for updates...";
     bool updating = true;
     bool skip = false;
     bool borderless = true;
@@ -84,16 +84,16 @@ void SaveSettings() {
 std::wstring KeyStatus() {
     std::string key = cdkey::Load(g->myGames);
     if (key.size() >= 4)
-        return L"CD-key ingesteld (eindigt op " + util::Widen(key.substr(key.size() - 4)) +
-               L"). Nodig voor online servers; Steam en LAN werken zonder.";
-    return L"Geen CD-key ingesteld. Nodig voor online servers; Steam en LAN werken zonder.";
+        return L"CD key set (ends in " + util::Widen(key.substr(key.size() - 4)) +
+               L"). Needed for internet servers; Steam and LAN work without one.";
+    return L"No CD key set. Needed for internet servers; Steam and LAN work without one.";
 }
 
 std::wstring Footer() {
     std::string mod = util::ReadTextFile(g->myGames + L"\\mod-version.txt");
     while (!mod.empty() && (mod.back() == '\n' || mod.back() == '\r' || mod.back() == ' ')) mod.pop_back();
     return L"launcher v" + util::Widen(g->launcherVersion) + L"   ·   mod " +
-           (mod.empty() ? std::wstring(L"onbekend") : L"v" + util::Widen(mod));
+           (mod.empty() ? std::wstring(L"unknown") : L"v" + util::Widen(mod));
 }
 
 void DrawTextAt(HDC dc, const std::wstring& text, RECT r, HFONT font, COLORREF color, UINT flags) {
@@ -135,7 +135,7 @@ void Paint(HWND hwnd) {
     DrawTextAt(dc, util::Widen(g->updateStatus), {S(24), S(128), client.right - S(24), S(150)}, g->fontText, kText,
                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-    DrawTextAt(dc, L"CD-KEY", {S(24), S(164), S(200), S(184)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
+    DrawTextAt(dc, L"CD KEY", {S(24), S(164), S(200), S(184)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
     DrawTextAt(dc, KeyStatus(), {S(24), S(218), client.right - S(24), S(248)}, g->fontSmall, kDim, DT_LEFT | DT_WORDBREAK);
 
     DrawTextAt(dc, Footer(), {S(24), client.bottom - S(28), client.right - S(24), client.bottom - S(8)}, g->fontSmall,
@@ -196,12 +196,12 @@ void SaveKey() {
     std::string key = cdkey::Normalise(util::Narrow(typed));
     if (key.empty()) return;
     if (key.size() != 20) {
-        MessageBoxW(g->hwnd, L"Een CD-key van Call of Duty 4 heeft 20 letters en cijfers (5 groepen van 4).",
+        MessageBoxW(g->hwnd, L"A Call of Duty 4 CD key has 20 letters and digits (5 groups of 4).",
                     kTitle, MB_ICONWARNING | MB_OK);
         return;
     }
     if (!cdkey::Save(g->myGames, key)) {
-        MessageBoxW(g->hwnd, L"De CD-key kan niet opgeslagen worden.", kTitle, MB_ICONERROR | MB_OK);
+        MessageBoxW(g->hwnd, L"The CD key could not be saved.", kTitle, MB_ICONERROR | MB_OK);
         return;
     }
     util::Log(L"launcher", "CD-key opgeslagen via de pre-launcher");
@@ -242,7 +242,7 @@ void ZipLogs() {
         CloseHandle(pi.hProcess);
     }
     if (code != 0 || !util::FileExists(zip)) {
-        MessageBoxW(g->hwnd, L"Het zip-bestand kon niet gemaakt worden. Gebruik 'Logs openen'.", kTitle,
+        MessageBoxW(g->hwnd, L"The zip file could not be created. Use 'Open logs' instead.", kTitle,
                     MB_ICONWARNING | MB_OK);
         return;
     }
@@ -261,21 +261,21 @@ void SendFeedback() {
     GetWindowTextW(g->fbText, text.data(), len + 1);
     text.resize(static_cast<size_t>(len));
     if (text.empty() && !g->fbLogs) {
-        MessageBoxW(g->fb, L"Schrijf eerst wat je wilt melden, of stuur de logs mee.", kTitle, MB_ICONINFORMATION);
+        MessageBoxW(g->fb, L"Write what you want to report first, or include the logs.", kTitle, MB_ICONINFORMATION);
         return;
     }
     // Show exactly what leaves the computer before anything is sent.
-    std::wstring what = L"Dit wordt naar het Discord-kanaal van cod4-online gestuurd:\n\n";
-    what += text.empty() ? L"- geen bericht\n" : L"- je bericht (" + std::to_wstring(text.size()) + L" tekens)\n";
-    what += L"- launcher- en modversie\n";
+    std::wstring what = L"This will be sent to the cod4-online Discord channel:\n\n";
+    what += text.empty() ? L"- no message\n" : L"- your message (" + std::to_wstring(text.size()) + L" characters)\n";
+    what += L"- launcher and mod version\n";
     if (g->fbLogs) {
         auto files = feedback::LogFiles(g->myGames);
-        if (files.empty()) what += L"- logs: er zijn nog geen logs\n";
+        if (files.empty()) what += L"- logs: there are no logs yet\n";
         for (const auto& f : files) what += L"- " + f.first + L" (" + KiB(f.second) + L")\n";
-        what += L"\nLogs kunnen je Windows-gebruikersnaam, Steam-naam en IP-adressen van servers bevatten.";
+        what += L"\nLogs may contain your Windows user name, Steam name and server IP addresses.";
     }
-    what += L"\nJe CD-key wordt nooit meegestuurd.\n\nVersturen?";
-    if (MessageBoxW(g->fb, what.c_str(), L"Feedback versturen", MB_ICONQUESTION | MB_YESNO) != IDYES) return;
+    what += L"\nYour CD key is never sent.\n\nSend?";
+    if (MessageBoxW(g->fb, what.c_str(), L"Send feedback", MB_ICONQUESTION | MB_YESNO) != IDYES) return;
 
     std::string message = "**Feedback** (" + util::Narrow(Footer()) + ")\n" + util::Narrow(text);
     std::wstring zip;
@@ -285,7 +285,7 @@ void SendFeedback() {
         zip = std::wstring(tmp) + L"cod4online-logs.zip";
     }
     g->sending = true;
-    SetWindowTextW(g->fbSend, L"BEZIG...");
+    SetWindowTextW(g->fbSend, L"SENDING...");
     EnableWindow(g->fbSend, FALSE);
     HWND fb = g->fb;
     std::wstring myGames = g->myGames;
@@ -293,7 +293,7 @@ void SendFeedback() {
         auto* err = new std::string;
         bool ok = true;
         if (!zip.empty() && !feedback::ZipLogs(myGames, zip)) {
-            *err = "logs inpakken mislukt";
+            *err = "packing the logs failed";
             ok = false;
         }
         if (ok) ok = feedback::Send(message, zip, err);
@@ -310,7 +310,7 @@ LRESULT CALLBACK FbProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         RECT client;
         GetClientRect(hwnd, &client);
         FillRect(dc, &client, g->bgBrush);
-        DrawTextAt(dc, L"WAT WIL JE MELDEN?", {S(20), S(14), client.right, S(34)}, g->fontSmall, kAccent,
+        DrawTextAt(dc, L"WHAT WOULD YOU LIKE TO REPORT?", {S(20), S(14), client.right, S(34)}, g->fontSmall, kAccent,
                    DT_LEFT | DT_SINGLELINE);
         EndPaint(hwnd, &ps);
         return 0;
@@ -342,11 +342,11 @@ LRESULT CALLBACK FbProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto* err = reinterpret_cast<std::string*>(lp);
         g->sending = false;
         if (wp) {
-            MessageBoxW(hwnd, L"Bedankt! Je feedback is verstuurd.", kTitle, MB_ICONINFORMATION);
+            MessageBoxW(hwnd, L"Thanks! Your feedback has been sent.", kTitle, MB_ICONINFORMATION);
             DestroyWindow(hwnd);
         } else {
-            MessageBoxW(hwnd, (L"Versturen is niet gelukt: " + util::Widen(*err)).c_str(), kTitle, MB_ICONWARNING);
-            SetWindowTextW(g->fbSend, L"VERSTUREN");
+            MessageBoxW(hwnd, (L"Sending failed: " + util::Widen(*err)).c_str(), kTitle, MB_ICONWARNING);
+            SetWindowTextW(g->fbSend, L"SEND");
             EnableWindow(g->fbSend, TRUE);
         }
         delete err;
@@ -373,7 +373,7 @@ void OpenFeedback() {
     RECT owner;
     GetWindowRect(g->hwnd, &owner);
     const int w = r.right - r.left, h = r.bottom - r.top;
-    g->fb = CreateWindowExW(0, kFbClass, L"Feedback sturen", style, owner.left + (owner.right - owner.left - w) / 2,
+    g->fb = CreateWindowExW(0, kFbClass, L"Send feedback", style, owner.left + (owner.right - owner.left - w) / 2,
                             owner.top + (owner.bottom - owner.top - h) / 2, w, h, g->hwnd, nullptr, inst, nullptr);
     g->fbText = CreateWindowExW(0, L"EDIT", L"",
                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN |
@@ -381,10 +381,10 @@ void OpenFeedback() {
                                 S(20), S(38), S(440), S(170), g->fb, reinterpret_cast<HMENU>(kIdFbText), inst, nullptr);
     SendMessageW(g->fbText, WM_SETFONT, reinterpret_cast<WPARAM>(g->fontText), TRUE);
     SendMessageW(g->fbText, EM_SETLIMITTEXT, 1800, 0);
-    g->fbLogsBox = Button(g->fb, L"Logs meesturen (zie welke bestanden voordat het verstuurd wordt)", kIdFbLogs, 20,
+    g->fbLogsBox = Button(g->fb, L"Include logs (you see which files before anything is sent)", kIdFbLogs, 20,
                           218, 440, 24);
-    g->fbSend = Button(g->fb, L"VERSTUREN", kIdFbSend, 20, 262, 210, 46);
-    Button(g->fb, L"ANNULEREN", kIdFbCancel, 250, 262, 210, 46);
+    g->fbSend = Button(g->fb, L"SEND", kIdFbSend, 20, 262, 210, 46);
+    Button(g->fb, L"CANCEL", kIdFbCancel, 250, 262, 210, 46);
     EnableWindow(g->hwnd, FALSE);
     ShowWindow(g->fb, SW_SHOWNORMAL);
     SetFocus(g->fbText);
@@ -680,7 +680,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         g->updating = false;
-        SetWindowTextW(g->play, L"SPELEN");
+        SetWindowTextW(g->play, L"PLAY");
         EnableWindow(g->play, TRUE);
         InvalidateRect(hwnd, nullptr, FALSE);
         serverstab::OnReady();
@@ -781,17 +781,17 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
         state.keyParts[i] = part;
     }
     state.key = state.keyParts[0];
-    Button(hwnd, L"CD-KEY OPSLAAN", kIdSaveKey, 366, 184, 170, 30);
-    state.borderlessBox = Button(hwnd, L"Randloos volledig scherm (snel en veilig alt-tabben)", kIdBorderless, 24, 250,
+    Button(hwnd, L"SAVE CD KEY", kIdSaveKey, 366, 184, 170, 30);
+    state.borderlessBox = Button(hwnd, L"Borderless fullscreen (fast and safe alt-tab)", kIdBorderless, 24, 250,
                                  512, 24);
-    state.cod4xBox = Button(hwnd, L"CoD4x-servers kunnen joinen (officiële CoD4x-client laden)", kIdCod4x, 24, 274,
+    state.cod4xBox = Button(hwnd, L"Join CoD4x servers (load the official CoD4x client)", kIdCod4x, 24, 274,
                             512, 24);
-    state.skipBox = Button(hwnd, L"Dit venster voortaan overslaan (houd Shift ingedrukt om het weer te zien)", kIdSkip,
+    state.skipBox = Button(hwnd, L"Skip this window from now on (hold Shift to see it again)", kIdSkip,
                            24, 298, 512, 24);
     state.play = Button(hwnd, L"UPDATES...", kIdPlay, 24, 336, 176, 48);
     EnableWindow(state.play, FALSE);
-    Button(hwnd, L"LOGS OPENEN", kIdLogs, 210, 336, 104, 48);
-    Button(hwnd, L"LOGS ZIPPEN", kIdZip, 324, 336, 104, 48);
+    Button(hwnd, L"OPEN LOGS", kIdLogs, 210, 336, 104, 48);
+    Button(hwnd, L"ZIP LOGS", kIdZip, 324, 336, 104, 48);
     Button(hwnd, L"FEEDBACK", kIdFeedback, 438, 336, 98, 48);
 
     // Test runs (COD4ONLINE_TESTMODE=1) never take focus; COD4ONLINE_SCREENSHOT=<file.bmp> saves
@@ -803,7 +803,7 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     UpdateWindow(hwnd);
 
     // SPELEN / SERVERS tabs in the top band, and the server tab itself (hidden until chosen).
-    state.tabPlay = Button(hwnd, L"SPELEN", kIdTabPlay, 0, 0, 10, 10);
+    state.tabPlay = Button(hwnd, L"PLAY", kIdTabPlay, 0, 0, 10, 10);
     state.tabServers = Button(hwnd, L"SERVERS", kIdTabServers, 0, 0, 10, 10);
     PlaceTabs();
     {

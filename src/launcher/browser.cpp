@@ -76,7 +76,7 @@ const std::string kGetInfo = std::string("\xff\xff\xff\xffgetinfo cod4online");
 void RunJob(Job job) {
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) {
-        Post(job, job.statusMsg, reinterpret_cast<LPARAM>(new std::string("netwerk niet beschikbaar")), false);
+        Post(job, job.statusMsg, reinterpret_cast<LPARAM>(new std::string("network not available")), false);
         *job.running = false;
         return;
     }
@@ -138,7 +138,7 @@ void RunJob(Job job) {
             if (done) finished[m->first] = true;
         }
         for (const auto& kv : known) queue.push_back(kv.second);
-        if (masters.empty()) status = "masterservers onbereikbaar (geen internet?)";
+        if (masters.empty()) status = "master servers unreachable (no internet?)";
         util::Log(L"launcher", "serverlijst: " + std::to_string(known.size()) + " adressen van " +
                                    std::to_string(masters.size()) + " masterserver(s)");
     } else if (job.kind == Kind::Query) {
@@ -212,8 +212,8 @@ void RunJob(Job job) {
     if (!*job.cancel) {
         if (status.empty()) {
             status = std::to_string(answers) + (answers == 1 ? " server" : " servers");
-            if (job.kind == Kind::Internet) status += " (van " + std::to_string(known.size()) + " in de lijst)";
-            if (masterFailures) status += ", " + std::to_string(masterFailures) + " masterserver(s) onbereikbaar";
+            if (job.kind == Kind::Internet) status += " (of " + std::to_string(known.size()) + " listed)";
+            if (masterFailures) status += ", " + std::to_string(masterFailures) + " master server(s) unreachable";
         }
         Post(job, job.statusMsg, reinterpret_cast<LPARAM>(new std::string(status)), false);
     }

@@ -205,23 +205,23 @@ bool RunUpdates(std::string* status) {
     // Test runs of development builds: COD4ONLINE_NOUPDATE=1 skips the launcher and mod update.
     wchar_t flag[8] = {};
     if (GetEnvironmentVariableW(L"COD4ONLINE_NOUPDATE", flag, 8) && flag[0] == L'1') {
-        *status = "updates overgeslagen (COD4ONLINE_NOUPDATE)";
+        *status = "updates skipped (COD4ONLINE_NOUPDATE)";
         return true;
     }
     if (!update::FetchManifest(&m)) {
-        *status = "offline: geen update-controle";
+        *status = "offline: no update check";
         return true;
     }
     if (!m.feedbackUrl.empty()) feedback::SetWebhookUrl(m.feedbackUrl);
     update::SelfResult self = update::SelfUpdate(m, myGames + L"\\cache\\iw3mp.exe", COD4ONLINE_VERSION);
     if (self == update::SelfResult::Restarting) return false;
     const std::wstring datPath = DatPath();
-    *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "databestand ontbreekt";
+    *status = util::FileExists(datPath) ? update::ApplyMod(m, datPath, myGames) : "data file missing";
     if (prelauncher::Cod4xEnabled()) {
         std::string c = update::ApplyCod4x(m, myGames);
         if (!c.empty()) *status += ", " + c;
     }
-    if (self == update::SelfResult::Failed) *status += ", launcher-update mislukt (zie logs)";
+    if (self == update::SelfResult::Failed) *status += ", launcher update failed (see logs)";
     return true;
 }
 
@@ -262,25 +262,25 @@ int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIn
     const std::wstring cacheDir = myGames + L"\\cache";
 
     if (!util::FileExists(datPath)) {
-        Fail(L"Het databestand ontbreekt:\n" + datPath +
-             L"\n\nZet het .dat-bestand met dezelfde naam naast de .exe.");
+        Fail(L"The data file is missing:\n" + datPath +
+             L"\n\nPut the .dat file with the same name next to the .exe.");
         return 1;
     }
 
     dat::Index index;
     std::string err;
     if (!index.Load(datPath, &err)) {
-        Fail(L"Het databestand kan niet gelezen worden (" + util::Widen(err) + L"):\n" + datPath);
+        Fail(L"The data file cannot be read (" + util::Widen(err) + L"):\n" + datPath);
         return 1;
     }
     if (!index.Find("iw3mp.exe")) {
-        Fail(L"In het databestand staat geen iw3mp.exe.");
+        Fail(L"The data file does not contain iw3mp.exe.");
         return 1;
     }
     if (!SyncCache(datPath, index, cacheDir)) {
         // A running game keeps its files locked; only fail if the game is not there at all.
         if (!util::FileExists(cacheDir + L"\\iw3mp.exe")) {
-            Fail(L"Kan de spelbestanden niet klaarzetten in:\n" + cacheDir);
+            Fail(L"Cannot prepare the game files in:\n" + cacheDir);
             return 1;
         }
     }
@@ -336,7 +336,7 @@ int Launch(const std::vector<std::wstring>& passArgs, const std::string& extraIn
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(gameExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cacheDir.c_str(), &si,
                         &pi)) {
-        Fail(L"Het spel kan niet gestart worden (fout " + std::to_wstring(GetLastError()) + L").");
+        Fail(L"The game cannot be started (error " + std::to_wstring(GetLastError()) + L").");
         return 1;
     }
     CloseHandle(pi.hThread);
@@ -356,7 +356,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!args.empty() && args[0] == L"--pack") {
         AttachOutput();
         if (args.size() < 2) {
-            std::fprintf(stderr, "Gebruik: --pack <installatiemap> [<modmap>]\n");
+            std::fprintf(stderr, "Usage: --pack <install folder> [<mod folder>]\n");
             return 2;
         }
         const std::wstring exePath = util::ModulePath(nullptr);
@@ -407,7 +407,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         std::string err;
         bool ok = feedback::Send("**Feedback** (launcher v" COD4ONLINE_VERSION ")\n" + util::Narrow(args[1]), zip, &err);
         if (!zip.empty()) DeleteFileW(zip.c_str());
-        std::printf("%s\n", ok ? "verstuurd" : err.c_str());
+        std::printf("%s\n", ok ? "sent" : err.c_str());
         return ok ? 0 : 1;
     }
     if (!args.empty() && args[0] == L"--version") {

@@ -226,13 +226,13 @@ std::string ApplyCod4x(const Manifest& m, const std::wstring& myGames) {
     if (!HttpGet(util::Widen(c.path), &body, 64 * 1024 * 1024) || body.size() != c.size ||
         Sha256Hex(body.data(), body.size()) != c.sha256) {
         util::Log(L"update", "CoD4x-download mislukt of hash klopt niet, CoD4x niet bijgewerkt");
-        return "CoD4x-download mislukt";
+        return "CoD4x download failed";
     }
     util::CreateDirs(dir);
-    if (!util::WriteTextFile(dll, body)) return "CoD4x kan niet opgeslagen worden";
+    if (!util::WriteTextFile(dll, body)) return "CoD4x could not be saved";
     util::WriteTextFile(dir + L"\\pinned.txt", c.sha256 + " " + c.name + " " + c.version + "\n");
-    util::Log(L"update", "CoD4x " + c.version + " opgehaald");
-    return "CoD4x " + c.version + " opgehaald";
+    util::Log(L"update", "CoD4x " + c.version + " downloaded");
+    return "CoD4x " + c.version + " downloaded";
 }
 
 std::wstring VerifiedCod4x(const std::wstring& myGames, std::string* version) {
@@ -253,7 +253,7 @@ std::wstring VerifiedCod4x(const std::wstring& myGames, std::string* version) {
 
 std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::wstring& myGames) {
     dat::Index index;
-    if (!index.Load(datPath, nullptr)) return "databestand niet leesbaar";
+    if (!index.Load(datPath, nullptr)) return "data file not readable";
 
     const std::wstring staging = myGames + L"\\update-staging";
     util::CreateDirs(staging);
@@ -265,7 +265,7 @@ std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::
         if (!HttpGet(kAssetPrefix + util::Widen(f.asset), &body, 64 * 1024 * 1024) || body.size() != f.size ||
             Sha256Hex(body.data(), body.size()) != f.sha256) {
             util::Log(L"update", "download mislukt of hash klopt niet: " + f.asset + ", update overgeslagen");
-            return "mod-update mislukt (zie logs)";  // all or nothing
+            return "mod update failed (see logs)";  // all or nothing
         }
         std::wstring local = staging + L"\\" + util::Widen(f.asset);
         util::WriteTextFile(local, body);
@@ -280,11 +280,11 @@ std::string ApplyMod(const Manifest& m, const std::wstring& datPath, const std::
     for (const auto& f : toAppend) DeleteFileW(f.second.c_str());
     if (rc != 0) {
         util::Log(L"update", "bijwerken mislukt, code " + std::to_string(rc));
-        return "mod-update mislukt (zie logs)";
+        return "mod update failed (see logs)";
     }
     util::WriteTextFile(myGames + L"\\mod-version.txt", m.version);
     util::Log(L"update", "bijgewerkt naar " + m.version);
-    return "mod bijgewerkt naar " + m.version;
+    return "mod updated to " + m.version;
 }
 
 }  // namespace update
