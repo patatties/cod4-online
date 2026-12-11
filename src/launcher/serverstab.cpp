@@ -38,6 +38,7 @@ const wchar_t kFormClass[] = L"cod4online_form";
 const wchar_t kTitle[] = L"Call of Duty 4 - Modern Warfare 1.7";
 // The mod gives the Steam host this virtual address (cod4online.ini join_ip), see src/mod/net.cpp.
 const char kJoinIp[] = "127.77.0.2";
+constexpr int kListTop = 120;  // below the search row and the filter row
 
 constexpr UINT kMsgServer = WM_APP + 20;
 constexpr UINT kMsgStatus = WM_APP + 21;
@@ -51,12 +52,38 @@ const char* const kViewKeys[kViewCount] = {"internet", "lan", "steam", "favorite
 
 enum : int {
     kIdView = 200,  // + view
-    kIdSearch = 220, kIdHideEmpty, kIdHideFull, kIdHidePassword, kIdList,
+    kIdSearch = 220, kIdHideEmpty, kIdHideFull, kIdHidePassword, kIdList, kIdFilter = 240,  // + filter
     kIdJoin, kIdHost, kIdFavorite, kIdAddress, kIdRefresh,
     kIdMenuJoin = 260, kIdMenuFavorite, kIdMenuCopy,
 };
 // Button flags in GWLP_USERDATA.
 constexpr LONG_PTR kCheck = 1, kOn = 2, kPrimary = 4, kTab = 8;
+
+// Filters like the game's own server browser (saved in servers.ini as filter_<key>).
+enum Filter { kFilterGameType, kFilterMap, kFilterMode, kFilterPing, kFilterMods, kFilterVersion, kFilterCount };
+struct FilterChoice {
+    std::string value;
+    std::wstring label;
+};
+struct FilterDef {
+    const char* key;
+    int width;
+    std::vector<FilterChoice> choices;
+};
+
+std::vector<FilterDef> MakeFilters() {
+    std::vector<FilterDef> f(kFilterCount);
+    f[kFilterGameType] = {"gametype", 150, {{"", L"All game types"}}};
+    for (const auto& c : serverproto::GameTypes()) f[kFilterGameType].choices.push_back({c.id, util::Widen(c.label)});
+    f[kFilterMap] = {"map", 130, {{"", L"All maps"}}};
+    for (const auto& c : serverproto::Maps()) f[kFilterMap].choices.push_back({c.id, util::Widen(c.label)});
+    f[kFilterMode] = {"mode", 150, {{"", L"Standard + hardcore"}, {"std", L"Standard only"}, {"hc", L"Hardcore only"}}};
+    f[kFilterPing] = {"ping", 100, {{"", L"Any ping"}, {"50", L"Ping < 50"}, {"100", L"Ping < 100"},
+                                    {"150", L"Ping < 150"}, {"250", L"Ping < 250"}}};
+    f[kFilterMods] = {"mods", 120, {{"", L"Stock + mods"}, {"stock", L"Stock only"}, {"mods", L"Mods only"}}};
+    f[kFilterVersion] = {"version", 120, {{"", L"1.7 + CoD4x"}, {"17", L"1.7 only"}, {"cod4x", L"CoD4x only"}}};
+    return f;
+}
 
 enum Column { kColFav, kColName, kColMap, kColType, kColPlayers, kColPing, kColVia, kColCount };
 
@@ -67,6 +94,9 @@ struct Page {
     HWND viewButtons[kViewCount] = {};
     HWND hideEmpty = nullptr, hideFull = nullptr, hidePassword = nullptr, favButton = nullptr, joinButton = nullptr;
     HWND hostButton = nullptr, addressButton = nullptr, refreshButton = nullptr;
+    std::vector<FilterDef> filterDefs;
+    HWND filters[kFilterCount] = {};
+    std::string filterValue[kFilterCount];
     std::unique_ptr<browser::Engine> engine;
     std::map<std::string, Server> rows;
     std::vector<std::string> view;  // keys shown, in order
@@ -427,6 +457,22 @@ int CompareRows(const Server& a, const Server& b, int col) {
     return 0;
 }
 
+bool PassesFilters(const Server& s) {
+    const std::string* f = p->filterValue;
+    if (!f[kFilterGameType].empty() && s.gametype != f[kFilterGameType]) return false;
+    if (!f[kFilterMap].empty() && s.map != f[kFilterMap]) return false;
+    if (f[kFilterMode] == "std" && s.hardcore) return false;
+    if (f[kFilterMode] == "hc" && !s.hardcore) return false;
+    if (!f[kFilterPing].empty() && !(s.sources & serverproto::kSteam) && s.ping >= std::atoi(f[kFilterPing].c_str()))
+        return false;
+    if (f[kFilterMods] == "stock" && !s.mod.empty()) return false;
+    if (f[kFilterMods] == "mods" && s.mod.empty()) return false;
+    const bool cod4x = (s.sources & serverproto::kCod4xMaster) != 0;
+    if (f[kFilterVersion] == "17" && cod4x) return false;
+    if (f[kFilterVersion] == "cod4x" && !cod4x) return false;
+    return true;
+}
+
 void Rebuild() {
     p->dirty = false;
     std::string selected;
@@ -449,6 +495,7 @@ void Rebuild() {
             if (hideEmpty && s.clients == 0) continue;
             if (hideFull && s.maxClients > 0 && s.clients >= s.maxClients) continue;
             if (hidePw && s.password) continue;
+            if (!PassesFilters(s)) continue;
         }
         if (!q.empty()) {
             std::wstring hay = W(s.name + " " + s.map + " " + serverproto::MapLabel(s.map) + " " + s.gametype + " " +
@@ -952,6 +999,7 @@ LRESULT CALLBACK PageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DrawButton(reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
         return TRUE;
     case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
         SetTextColor(reinterpret_cast<HDC>(wp), kText);
         SetBkColor(reinterpret_cast<HDC>(wp), kPanel);
         return reinterpret_cast<LRESULT>(p->theme.edit);
@@ -964,6 +1012,17 @@ LRESULT CALLBACK PageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const int id = LOWORD(wp);
         if (id >= kIdView && id < kIdView + kViewCount) {
             ShowView(id - kIdView);
+            return 0;
+        }
+        if (id >= kIdFilter && id < kIdFilter + kFilterCount) {
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                const int f = id - kIdFilter;
+                const int sel = static_cast<int>(SendMessageW(p->filters[f], CB_GETCURSEL, 0, 0));
+                const auto& choices = p->filterDefs[f].choices;
+                p->filterValue[f] = sel >= 0 && sel < static_cast<int>(choices.size()) ? choices[sel].value : "";
+                IniSet({{std::string("filter_") + p->filterDefs[f].key, p->filterValue[f]}});
+                Rebuild();
+            }
             return 0;
         }
         switch (id) {
@@ -1039,7 +1098,7 @@ LRESULT CALLBACK PageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
-SIZE PreferredSize() { return SIZE{900, 520}; }
+SIZE PreferredSize() { return SIZE{900, 560}; }
 
 HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, int w, int h) {
     static Page page;
@@ -1085,7 +1144,29 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
     p->hidePassword = MakeButton(hwnd, L"Hide password-protected", kIdHidePassword, 624, 51, 220, 24,
                                  kCheck | (IniValue("hide_password", "0") == "1" ? kOn : 0));
 
-    const int listTop = 86, listBottom = H96 - 64;
+    p->filterDefs = MakeFilters();
+    int fx = 24;
+    for (int i = 0; i < kFilterCount; ++i) {
+        const FilterDef& d = p->filterDefs[i];
+        HWND c = CreateWindowExW(0, WC_COMBOBOXW, L"",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, S(fx), S(84),
+                                 S(d.width), S(320), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdFilter + i)),
+                                 inst, nullptr);
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(theme.smallFont), TRUE);
+        SetWindowTheme(c, L"DarkMode_CFD", nullptr);
+        const std::string saved = IniValue((std::string("filter_") + d.key).c_str(), "");
+        int sel = 0;
+        for (size_t k = 0; k < d.choices.size(); ++k) {
+            SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.choices[k].label.c_str()));
+            if (d.choices[k].value == saved) sel = static_cast<int>(k);
+        }
+        SendMessageW(c, CB_SETCURSEL, sel, 0);
+        p->filterValue[i] = d.choices[sel].value;
+        p->filters[i] = c;
+        fx += d.width + 8;
+    }
+
+    const int listTop = kListTop, listBottom = H96 - 64;
     p->list = CreateWindowExW(0, WC_LISTVIEWW, L"",
                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_OWNERDATA |
                                   LVS_SHOWSELALWAYS,
@@ -1135,7 +1216,7 @@ void Resize(int w, int h) {
     if (!p) return;
     SetWindowPos(p->hwnd, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     const int W96 = MulDiv(w, 96, p->theme.dpi), H96 = MulDiv(h, 96, p->theme.dpi);
-    const int listTop = 86, by = H96 - 54;
+    const int listTop = kListTop, by = H96 - 54;
     SetWindowPos(p->list, nullptr, S(24), S(listTop), S(W96 - 48), S(by - 10 - listTop), SWP_NOZORDER | SWP_NOACTIVATE);
     const struct {
         HWND b;
@@ -1143,7 +1224,28 @@ void Resize(int w, int h) {
     } row[] = {{p->joinButton, 24, 170}, {p->hostButton, 204, 140}, {p->favButton, 354, 150},
                {p->addressButton, 514, 130}, {p->refreshButton, W96 - 24 - 150, 150}};
     for (const auto& r : row) SetWindowPos(r.b, nullptr, S(r.x), S(by), S(r.w), S(44), SWP_NOZORDER | SWP_NOACTIVATE);
+    // The Server column takes the room that is left, so a bigger window shows longer names.
+    RECT lc;
+    GetClientRect(p->list, &lc);
+    int others = 0;
+    for (int c = 0; c < kColCount; ++c)
+        if (c != kColName) others += ListView_GetColumnWidth(p->list, c);
+    const int nameWidth = lc.right - others - GetSystemMetrics(SM_CXVSCROLL) - 2;
+    if (nameWidth > S(160)) ListView_SetColumnWidth(p->list, kColName, nameWidth);
     InvalidateRect(p->hwnd, nullptr, TRUE);
+}
+
+bool SavedWindow(int* w, int* h, bool* maximized) {
+    if (!p) return false;
+    *w = std::atoi(IniValue("window_w", "0").c_str());
+    *h = std::atoi(IniValue("window_h", "0").c_str());
+    *maximized = IniValue("window_max", "0") == "1";
+    return *w > 0 && *h > 0;
+}
+
+void SaveWindow(int w, int h, bool maximized) {
+    if (!p) return;
+    IniSet({{"window_w", std::to_string(w)}, {"window_h", std::to_string(h)}, {"window_max", maximized ? "1" : "0"}});
 }
 
 void OnReady() {

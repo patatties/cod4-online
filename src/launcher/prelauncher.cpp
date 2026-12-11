@@ -57,7 +57,8 @@ struct State {
     bool sending = false;
     HWND fb = nullptr, fbText = nullptr, fbSend = nullptr, fbLogsBox = nullptr;
     int dpi = 96;
-    HFONT fontTitle = nullptr, fontSub = nullptr, fontText = nullptr, fontButton = nullptr, fontSmall = nullptr;
+    HFONT fontTitle = nullptr, fontSub = nullptr, fontText = nullptr, fontButton = nullptr, fontSmall = nullptr,
+          fontKey = nullptr;
     HBRUSH bgBrush = nullptr, editBrush = nullptr;
     HWND hwnd = nullptr, play = nullptr, key = nullptr, skipBox = nullptr;
     int exitCode = 0;
@@ -129,7 +130,7 @@ void Paint(HWND hwnd) {
         return;
     }
     for (int i = 1; i < kKeyParts; ++i)
-        DrawTextAt(dc, L"-", {S(24 + i * 68 - 10), S(184), S(24 + i * 68), S(214)}, g->fontText, kDim,
+        DrawTextAt(dc, L"-", {S(24 + i * 76 - 10), S(184), S(24 + i * 76), S(214)}, g->fontText, kDim,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     DrawTextAt(dc, L"UPDATES", {S(24), S(110), S(200), S(130)}, g->fontSmall, kAccent, DT_LEFT | DT_SINGLELINE);
@@ -424,7 +425,8 @@ void SaveScreenshot(HWND hwnd, const std::wstring& path) {
     ReleaseDC(nullptr, screen);
 }
 
-// ---- CD-key in five fields of four ----------------------------------------------------
+// ---- CD-key in five fields of four (ES_AUTOHSCROLL: without it an edit only takes what fits its width,
+// which cut wide letters such as W or M off at three) ----------------------------------------------------
 
 WNDPROC g_keyProc[kKeyParts] = {};
 
@@ -582,33 +584,64 @@ void PlaceTabs() {
     SetWindowPos(g->tabServers, nullptr, S(right - 116), S(12), S(116), S(40), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+constexpr DWORD kResizable = WS_THICKFRAME | WS_MAXIMIZEBOX;
+
+void LayoutServers() {
+    if (g->tab != 1 || !g->page) return;
+    RECT c;
+    GetClientRect(g->hwnd, &c);
+    PlaceTabs();
+    serverstab::Resize(c.right, c.bottom - S(100) - S(34));
+    InvalidateRect(g->hwnd, nullptr, TRUE);
+}
+
+// Remembers the size of the SERVERS window (the normal size, also when maximised).
+void SaveServersWindow() {
+    if (g->tab != 1) return;
+    WINDOWPLACEMENT wp{sizeof(wp)};
+    GetWindowPlacement(g->hwnd, &wp);
+    RECT frame{0, 0, 0, 0};
+    AdjustWindowRect(&frame, static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE)), FALSE);
+    const int cw = (wp.rcNormalPosition.right - wp.rcNormalPosition.left) - (frame.right - frame.left);
+    const int ch = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top) - (frame.bottom - frame.top);
+    serverstab::SaveWindow(MulDiv(cw, 96, g->dpi), MulDiv(ch, 96, g->dpi), IsZoomed(g->hwnd) != FALSE);
+}
+
 void SwitchTab(int tab) {
     if (g->tab == tab) return;
-    ClientSizeFor(0);  // remembers the SPELEN size before the first switch
+    ClientSizeFor(0);  // remembers the PLAY size before the first switch
+    SaveServersWindow();
+    if (IsZoomed(g->hwnd)) ShowWindow(g->hwnd, SW_RESTORE);
     g->tab = tab;
     for (HWND c = GetWindow(g->hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
         if (c != g->tabPlay && c != g->tabServers && c != g->page) ShowWindow(c, tab == 0 ? SW_SHOW : SW_HIDE);
+    // SERVERS can be resized and maximised; PLAY keeps its fixed size.
+    DWORD style = static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
+    style = tab == 1 ? (style | kResizable) : (style & ~kResizable);
+    SetWindowLongPtrW(g->hwnd, GWL_STYLE, style);
+    SIZE want = ClientSizeFor(tab);
+    bool maximize = false;
+    if (tab == 1) {
+        int sw = 0, sh = 0;
+        const SIZE min = ClientSizeFor(1);
+        if (serverstab::SavedWindow(&sw, &sh, &maximize)) want = SIZE{std::max<int>(sw, min.cx), std::max<int>(sh, min.cy)};
+    }
     // Grow or shrink around the window's centre, within the screen.
-    const SIZE want = ClientSizeFor(tab);
-    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
     RECT r{0, 0, S(want.cx), S(want.cy)};
     AdjustWindowRect(&r, style, FALSE);
     RECT now;
     GetWindowRect(g->hwnd, &now);
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    // Never taller than the screen (large scaling): the server list then gets shorter.
-    const int w = r.right - r.left, h = std::min<int>(r.bottom - r.top, work.bottom - work.top);
+    const int w = std::min<int>(r.right - r.left, work.right - work.left);
+    const int h = std::min<int>(r.bottom - r.top, work.bottom - work.top);
     int x = (now.left + now.right) / 2 - w / 2, y = (now.top + now.bottom) / 2 - h / 2;
     x = std::max<int>(work.left, std::min<int>(x, work.right - w));
     y = std::max<int>(work.top, std::min<int>(y, work.bottom - h));
-    SetWindowPos(g->hwnd, nullptr, x, y, w, h, SWP_NOZORDER);
+    SetWindowPos(g->hwnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
+    if (maximize) ShowWindow(g->hwnd, SW_MAXIMIZE);
     PlaceTabs();
-    if (tab == 1) {
-        RECT c;
-        GetClientRect(g->hwnd, &c);
-        serverstab::Resize(c.right, c.bottom - S(100) - S(34));
-    }
+    LayoutServers();
     ShowWindow(g->page, tab == 1 ? SW_SHOW : SW_HIDE);
     InvalidateRect(g->hwnd, nullptr, TRUE);
     InvalidateRect(g->tabPlay, nullptr, FALSE);
@@ -710,7 +743,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd);
         }
         return 0;
+    case WM_SIZE:
+        if (wp != SIZE_MINIMIZED) LayoutServers();
+        return 0;
+    case WM_GETMINMAXINFO:
+        if (g && g->tab == 1) {
+            const SIZE min = ClientSizeFor(1);
+            RECT r{0, 0, S(min.cx), S(std::min<int>(min.cy, 480))};
+            AdjustWindowRect(&r, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE);
+            auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
+            mm->ptMinTrackSize = POINT{r.right - r.left, r.bottom - r.top};
+            return 0;
+        }
+        break;
     case WM_DESTROY:
+        SaveServersWindow();
         PostQuitMessage(0);
         return 0;
     }
@@ -746,6 +793,8 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     state.fontTitle = MakeFont(34, FW_HEAVY, L"Bahnschrift");
     state.fontSub = MakeFont(14, FW_SEMIBOLD, L"Bahnschrift");
     state.fontText = MakeFont(15, FW_NORMAL, L"Segoe UI");
+    // Fixed width, so the widest groups (WWWW, MWWW) fit and stay readable in every field.
+    state.fontKey = MakeFont(17, FW_SEMIBOLD, L"Consolas");
     state.fontButton = MakeFont(18, FW_BOLD, L"Bahnschrift");
     state.fontSmall = MakeFont(13, FW_NORMAL, L"Segoe UI");
     state.bgBrush = CreateSolidBrush(kBg);
@@ -779,17 +828,18 @@ int Run(const Callbacks& cb, const char* launcherVersion) {
     state.hwnd = hwnd;
 
     for (int i = 0; i < kKeyParts; ++i) {
-        HWND part = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_CENTER,
-                                    S(24 + i * 68), S(184), S(58), S(30), hwnd,
+        HWND part = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_UPPERCASE | ES_CENTER | ES_AUTOHSCROLL,
+                                    S(24 + i * 76), S(184), S(66), S(30), hwnd,
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdKeyPart + i)), inst, nullptr);
-        SendMessageW(part, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontText), TRUE);
+        SendMessageW(part, WM_SETFONT, reinterpret_cast<WPARAM>(state.fontKey), TRUE);
+        SendMessageW(part, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(S(2), S(2)));
         SendMessageW(part, EM_SETLIMITTEXT, 4, 0);
         g_keyProc[i] = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(part, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&KeyPartProc)));
         state.keyParts[i] = part;
     }
     state.key = state.keyParts[0];
-    Button(hwnd, L"SAVE CD KEY", kIdSaveKey, 366, 184, 170, 30);
+    Button(hwnd, L"SAVE CD KEY", kIdSaveKey, 406, 184, 130, 30);
     state.borderlessBox = Button(hwnd, L"Borderless fullscreen (fast and safe alt-tab)", kIdBorderless, 24, 250,
                                  512, 24);
     state.cod4xBox = Button(hwnd, L"Join CoD4x servers (load the official CoD4x client)", kIdCod4x, 24, 274,

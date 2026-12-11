@@ -33,9 +33,13 @@ in die match; de serverbrowser van het spel zelf is niet meer nodig.
   alleen Steam-vrienden of alleen op uitnodiging). Je speelt zelf mee op je eigen server.
 - Zoeken op naam of map, lege/volle/met-wachtwoord verbergen, sorteren op elke kolom, rechtsklik voor
   joinen, favoriet en adres kopiëren.
+- Filters zoals in de serverbrowser van het spel: speltype, map, standaard/hardcore, maximale ping, stock/mods en
+  1.7/CoD4x. Ze blijven bewaard.
+- Op het tabblad SERVERS kun je het venster groter slepen of maximaliseren; de lijst groeit mee en de grootte
+  wordt onthouden.
 
 Bewaard in `My Games\Call of Duty 4 - Modern Warfare`: `favorites.txt`, `recent-servers.txt` en `servers.ini`
-(laatste tab, filters, host-instellingen en eventueel `masters=host:poort;host:poort`).
+(laatste tab, filters, venstergrootte, host-instellingen en eventueel `masters=host:poort;host:poort`).
 
 ## Releases
 
