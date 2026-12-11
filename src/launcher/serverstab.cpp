@@ -77,7 +77,7 @@ std::vector<FilterDef> MakeFilters() {
     for (const auto& c : serverproto::GameTypes()) f[kFilterGameType].choices.push_back({c.id, util::Widen(c.label)});
     f[kFilterMap] = {"map", 130, {{"", L"All maps"}}};
     for (const auto& c : serverproto::Maps()) f[kFilterMap].choices.push_back({c.id, util::Widen(c.label)});
-    f[kFilterMode] = {"mode", 150, {{"", L"Standard + hardcore"}, {"std", L"Standard only"}, {"hc", L"Hardcore only"}}};
+    f[kFilterMode] = {"mode", 170, {{"", L"Standard + hardcore"}, {"std", L"Standard only"}, {"hc", L"Hardcore only"}}};
     f[kFilterPing] = {"ping", 100, {{"", L"Any ping"}, {"50", L"Ping < 50"}, {"100", L"Ping < 100"},
                                     {"150", L"Ping < 150"}, {"250", L"Ping < 250"}}};
     f[kFilterMods] = {"mods", 120, {{"", L"Stock + mods"}, {"stock", L"Stock only"}, {"mods", L"Mods only"}}};
@@ -119,7 +119,13 @@ std::wstring W(const std::string& s) {
     if (s.empty()) return {};
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0) > 0)
         return util::Widen(s);
-    return util::Widen(s, 1252);
+    // Not UTF-8: Western (1252) unless most letters are high bytes, which is Cyrillic (1251) text.
+    int high = 0, ascii = 0;
+    for (unsigned char c : s) {
+        if (c >= 0xC0) ++high;
+        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'z') ++ascii;
+    }
+    return util::Widen(s, high >= 3 && high > ascii ? 1251 : 1252);
 }
 
 // Lets Windows draw popup menus, scrollbars and the filter dropdowns dark (uxtheme ordinals, Windows 10 1809+).
@@ -536,6 +542,25 @@ bool PassesFilters(const Server& s) {
     return true;
 }
 
+void FitColumns() {
+    // Extra room goes to Server (most), Map and Game type, so a bigger window shows full names.
+    RECT lc;
+    GetClientRect(p->list, &lc);
+    static const int base[kColCount] = {30, 270, 110, 176, 70, 60, 110};
+    int total = 0;
+    for (int c = 0; c < kColCount; ++c) total += S(base[c]);
+    // Leave room for a vertical scrollbar only while there is none yet (the client rect excludes one).
+    const bool bar = (GetWindowLongPtrW(p->list, GWL_STYLE) & WS_VSCROLL) != 0;
+    const int room = lc.right - (bar ? 0 : GetSystemMetrics(SM_CXVSCROLL)) - 2;
+    const int extra = room - total;
+    const int mapExtra = extra > 0 ? std::min(extra / 5, S(120)) : 0;
+    const int typeExtra = extra > 0 ? std::min(extra / 5, S(90)) : 0;
+    ListView_SetColumnWidth(p->list, kColMap, S(base[kColMap]) + mapExtra);
+    ListView_SetColumnWidth(p->list, kColType, S(base[kColType]) + typeExtra);
+    const int nameWidth = S(base[kColName]) + extra - mapExtra - typeExtra;
+    ListView_SetColumnWidth(p->list, kColName, std::max(nameWidth, S(160)));
+}
+
 void Rebuild() {
     p->dirty = false;
     std::string selected;
@@ -592,6 +617,7 @@ void Rebuild() {
     p->view.clear();
     for (const Server* s : shown) p->view.push_back(s->key);
     ListView_SetItemCountEx(p->list, static_cast<int>(p->view.size()), LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL);
+    FitColumns();
     int newSel = -1;
     for (size_t i = 0; i < p->view.size(); ++i)
         if (p->view[i] == selected) newSel = static_cast<int>(i);
@@ -1229,6 +1255,7 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
                                  inst, nullptr);
         SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(theme.smallFont), TRUE);
         EnableDarkControls(c);
+        SendMessageW(c, CB_SETDROPPEDWIDTH, S(std::max(d.width, 190)), 0);
         SetWindowTheme(c, L"DarkMode_CFD", nullptr);
         const std::string saved = IniValue((std::string("filter_") + d.key).c_str(), "");
         int sel = 0;
@@ -1302,20 +1329,7 @@ void Resize(int w, int h) {
     } row[] = {{p->joinButton, 24, 170}, {p->hostButton, 204, 140}, {p->favButton, 354, 150},
                {p->addressButton, 514, 130}, {p->refreshButton, W96 - 24 - 150, 150}};
     for (const auto& r : row) SetWindowPos(r.b, nullptr, S(r.x), S(by), S(r.w), S(44), SWP_NOZORDER | SWP_NOACTIVATE);
-    // Extra room goes to Server (most), Map and Game type, so a bigger window shows full names.
-    RECT lc;
-    GetClientRect(p->list, &lc);
-    static const int base[kColCount] = {30, 296, 110, 150, 70, 60, 110};
-    int total = 0;
-    for (int c = 0; c < kColCount; ++c) total += S(base[c]);
-    const int room = lc.right - GetSystemMetrics(SM_CXVSCROLL) - 2;
-    const int extra = room - total;
-    const int mapExtra = extra > 0 ? std::min(extra / 5, S(120)) : 0;
-    const int typeExtra = extra > 0 ? std::min(extra / 5, S(90)) : 0;
-    ListView_SetColumnWidth(p->list, kColMap, S(base[kColMap]) + mapExtra);
-    ListView_SetColumnWidth(p->list, kColType, S(base[kColType]) + typeExtra);
-    const int nameWidth = S(base[kColName]) + extra - mapExtra - typeExtra;
-    ListView_SetColumnWidth(p->list, kColName, std::max(nameWidth, S(160)));
+    FitColumns();
     InvalidateRect(p->hwnd, nullptr, TRUE);
 }
 
