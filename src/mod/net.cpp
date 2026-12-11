@@ -68,10 +68,13 @@ bool StartsWith(const char* buf, int len, const char* prefix) {
     return len >= n && std::memcmp(buf, prefix, n) == 0;
 }
 
-void NoteRemoteTraffic(uint32_t ipHost) {
+void NoteRemoteTraffic(uint32_t ipHost, uint16_t port) {
     if ((ipHost >> 24) == 127 && !IsVirtual(ipHost)) return;  // local loopback queries
+    // A match is a steady stream to one server; a browser refresh hits many servers once.
+    static std::atomic<uint64_t> lastDest{0};
+    uint64_t dest = (static_cast<uint64_t>(ipHost) << 16) | port;
     DWORD now = GetTickCount();
-    if (now - g_windowStart > 1000) {
+    if (lastDest.exchange(dest) != dest || now - g_windowStart > 1000) {
         g_windowStart = now;
         g_remoteCount = 0;
     }
@@ -83,7 +86,7 @@ int WSAAPI hkSendto(SOCKET s, const char* buf, int len, int flags, const sockadd
         const auto* in = reinterpret_cast<const sockaddr_in*>(to);
         uint32_t ip = ntohl(in->sin_addr.s_addr);
         uint16_t port = ntohs(in->sin_port);
-        if (s == g_gameSocket) NoteRemoteTraffic(ip);
+        if (s == g_gameSocket) NoteRemoteTraffic(ip, port);
         if (IsVirtual(ip)) {
             uint64_t sid = 0;
             {

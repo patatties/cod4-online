@@ -457,9 +457,6 @@ void PumpMessages() {
 }
 
 DWORD WINAPI Worker(LPVOID) {
-    if (!LoadApi() || !InitSteam()) return 0;
-    g_ready = true;
-    util::Log(L"mod", "steam: verbonden (AppID 480)");
     while (!g_stop) {
         g_api.SteamAPI_ManualDispatch_RunFrame(g_pipe);
         CallbackMsg m;
@@ -496,6 +493,11 @@ DWORD WINAPI Worker(LPVOID) {
 
 void Start() {
     if (g_thread) return;
+    // Initialise synchronously, before the game creates its Direct3D device, so the
+    // Steam overlay (Shift+Tab, invites) can attach to it.
+    if (!LoadApi() || !InitSteam()) return;
+    g_ready = true;
+    util::Log(L"mod", "steam: verbonden (AppID 480)");
     g_thread = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
 }
 
