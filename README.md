@@ -39,6 +39,12 @@ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake-mingw32.cmake -DCMAKE_BUILD_TYP
 & "dist\CoD4 MW 1.7.exe" --pack "D:\CoD4-install" "dist\mod"
 ```
 
+Geef de exe het icoon van je eigen `iw3mp.exe` (het icoon zelf staat niet in deze repo):
+
+```powershell
+& "dist\CoD4 MW 1.7.exe" --brand "D:\CoD4-install\iw3mp.exe" "out\CoD4 MW 1.7.exe"
+```
+
 Daarna is `CoD4 MW 1.7.exe` plus `CoD4 MW 1.7.dat` alles wat je nodig hebt.
 
 ## Hoe het werkt

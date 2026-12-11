@@ -29,7 +29,7 @@ add_library(minhook STATIC
   third_party/minhook/src/hde/hde32.c)
 
 # The launcher: "CoD4 MW 1.7.exe"
-add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp
+add_executable(launcher WIN32 src/launcher/main.cpp src/launcher/pack.cpp src/launcher/update.cpp src/launcher/brand.cpp
                src/launcher/launcher.rc)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME "CoD4 MW 1.7")
 target_link_libraries(launcher PRIVATE common winhttp bcrypt advapi32 ${STATIC_FLAGS})

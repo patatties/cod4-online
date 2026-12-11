@@ -15,6 +15,7 @@
 
 #include "../common/dat.h"
 #include "../common/util.h"
+#include "brand.h"
 #include "pack.h"
 #include "update.h"
 
@@ -289,6 +290,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         int rc = AppendToDat(datPath, files);
         util::Log(L"launcher", "--add-mod: " + std::to_string(files.size()) + " bestanden, code " + std::to_string(rc));
+        return rc;
+    }
+    if (!args.empty() && args[0] == L"--brand") {
+        // --brand <iw3mp.exe> <target.exe>: give a copy of this launcher the game's icon.
+        AttachOutput();
+        if (args.size() < 3) return 2;
+        if (!CopyFileW(util::ModulePath(nullptr).c_str(), args[2].c_str(), FALSE)) return 6;
+        int rc = BrandWithIcon(args[1], args[2]);
+        util::Log(L"launcher", "--brand: code " + std::to_string(rc));
         return rc;
     }
     if (!args.empty() && args[0] == L"--version") {
