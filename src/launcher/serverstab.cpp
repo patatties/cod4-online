@@ -5,7 +5,10 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <cwctype>
 #include <map>
 #include <memory>
 
