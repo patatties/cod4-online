@@ -114,7 +114,70 @@ Page* p = nullptr;
 
 int S(int v) { return MulDiv(v, p->theme.dpi, 96); }
 
-std::wstring W(const std::string& s) { return util::Widen(s); }
+// Server names arrive as raw bytes: UTF-8 when valid, otherwise Windows-1252 (what most CoD4 servers send).
+std::wstring W(const std::string& s) {
+    if (s.empty()) return {};
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0) > 0)
+        return util::Widen(s);
+    return util::Widen(s, 1252);
+}
+
+// Lets Windows draw popup menus, scrollbars and the filter dropdowns dark (uxtheme ordinals, Windows 10 1809+).
+void EnableDarkControls(HWND hwnd) {
+    static HMODULE ux = LoadLibraryW(L"uxtheme.dll");
+    if (!ux) return;
+    using SetAppMode = int(WINAPI*)(int);
+    using AllowWindow = BOOL(WINAPI*)(HWND, BOOL);
+    using Flush = void(WINAPI*)();
+    static bool once = false;
+    if (!once) {
+        once = true;
+        if (auto f = reinterpret_cast<SetAppMode>(GetProcAddress(ux, MAKEINTRESOURCEA(135)))) f(2);  // ForceDark
+        if (auto f = reinterpret_cast<Flush>(GetProcAddress(ux, MAKEINTRESOURCEA(136)))) f();
+    }
+    if (hwnd)
+        if (auto f = reinterpret_cast<AllowWindow>(GetProcAddress(ux, MAKEINTRESOURCEA(133)))) f(hwnd, TRUE);
+}
+
+// Draws a filter dropdown entry (and the closed field) in the page colours.
+void DrawFilterItem(const DRAWITEMSTRUCT* d) {
+    if (d->itemID == static_cast<UINT>(-1) && !(d->itemState & ODS_COMBOBOXEDIT)) return;
+    const bool field = (d->itemState & ODS_COMBOBOXEDIT) != 0;
+    const bool hot = !field && (d->itemState & ODS_SELECTED);
+    HBRUSH b = CreateSolidBrush(hot ? kAccent : kPanel);
+    FillRect(d->hDC, &d->rcItem, b);
+    DeleteObject(b);
+    wchar_t text[128] = L"";
+    int item = static_cast<int>(d->itemID);
+    if (item < 0) item = static_cast<int>(SendMessageW(d->hwndItem, CB_GETCURSEL, 0, 0));
+    if (item >= 0 && SendMessageW(d->hwndItem, CB_GETLBTEXTLEN, item, 0) < 127)
+        SendMessageW(d->hwndItem, CB_GETLBTEXT, item, reinterpret_cast<LPARAM>(text));
+    RECT r = d->rcItem;
+    r.left += 6;
+    SetBkMode(d->hDC, TRANSPARENT);
+    SetTextColor(d->hDC, hot ? kBg : kText);
+    HGDIOBJ old = SelectObject(d->hDC, reinterpret_cast<HFONT>(SendMessageW(d->hwndItem, WM_GETFONT, 0, 0)));
+    DrawTextW(d->hDC, text, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(d->hDC, old);
+}
+
+// The header sends its custom-draw notifications to the list, so the list is subclassed to give
+// the column titles a readable colour.
+LRESULT CALLBACK ListSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_NOTIFY) {
+        auto* nm = reinterpret_cast<NMHDR*>(lp);
+        if (nm->code == NM_CUSTOMDRAW && nm->hwndFrom == ListView_GetHeader(hwnd)) {
+            auto* cd = reinterpret_cast<NMCUSTOMDRAW*>(lp);
+            if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                SetTextColor(cd->hdc, kText);
+                return CDRF_DODEFAULT;
+            }
+            return CDRF_DODEFAULT;
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
 
 // ---- storage ---------------------------------------------------------------------------
 
@@ -995,9 +1058,20 @@ LRESULT CALLBACK PageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ERASEBKGND:
         return 1;
-    case WM_DRAWITEM:
-        DrawButton(reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
+    case WM_DRAWITEM: {
+        const auto* d = reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+        if (d->CtlType == ODT_COMBOBOX) DrawFilterItem(d);
+        else DrawButton(d);
         return TRUE;
+    }
+    case WM_MEASUREITEM: {
+        auto* m = reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
+        if (m->CtlType == ODT_COMBOBOX) {
+            m->itemHeight = S(20);
+            return TRUE;
+        }
+        break;
+    }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
         SetTextColor(reinterpret_cast<HDC>(wp), kText);
@@ -1149,10 +1223,12 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
     for (int i = 0; i < kFilterCount; ++i) {
         const FilterDef& d = p->filterDefs[i];
         HWND c = CreateWindowExW(0, WC_COMBOBOXW, L"",
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, S(fx), S(84),
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST |
+                                     CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, S(fx), S(84),
                                  S(d.width), S(320), hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdFilter + i)),
                                  inst, nullptr);
         SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(theme.smallFont), TRUE);
+        EnableDarkControls(c);
         SetWindowTheme(c, L"DarkMode_CFD", nullptr);
         const std::string saved = IniValue((std::string("filter_") + d.key).c_str(), "");
         int sel = 0;
@@ -1174,7 +1250,9 @@ HWND Create(HWND parent, const Theme& theme, const Hooks& hooks, int x, int y, i
                               reinterpret_cast<HMENU>(kIdList), inst, nullptr);
     ListView_SetExtendedListViewStyle(p->list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SendMessageW(p->list, WM_SETFONT, reinterpret_cast<WPARAM>(theme.text), TRUE);
+    EnableDarkControls(p->list);
     SetWindowTheme(p->list, L"DarkMode_Explorer", nullptr);
+    SetWindowSubclass(p->list, ListSubclass, 1, 0);
     SetWindowTheme(ListView_GetHeader(p->list), L"DarkMode_ItemsView", nullptr);
     ListView_SetBkColor(p->list, kBg);
     ListView_SetTextBkColor(p->list, kBg);
@@ -1224,14 +1302,20 @@ void Resize(int w, int h) {
     } row[] = {{p->joinButton, 24, 170}, {p->hostButton, 204, 140}, {p->favButton, 354, 150},
                {p->addressButton, 514, 130}, {p->refreshButton, W96 - 24 - 150, 150}};
     for (const auto& r : row) SetWindowPos(r.b, nullptr, S(r.x), S(by), S(r.w), S(44), SWP_NOZORDER | SWP_NOACTIVATE);
-    // The Server column takes the room that is left, so a bigger window shows longer names.
+    // Extra room goes to Server (most), Map and Game type, so a bigger window shows full names.
     RECT lc;
     GetClientRect(p->list, &lc);
-    int others = 0;
-    for (int c = 0; c < kColCount; ++c)
-        if (c != kColName) others += ListView_GetColumnWidth(p->list, c);
-    const int nameWidth = lc.right - others - GetSystemMetrics(SM_CXVSCROLL) - 2;
-    if (nameWidth > S(160)) ListView_SetColumnWidth(p->list, kColName, nameWidth);
+    static const int base[kColCount] = {30, 296, 110, 150, 70, 60, 110};
+    int total = 0;
+    for (int c = 0; c < kColCount; ++c) total += S(base[c]);
+    const int room = lc.right - GetSystemMetrics(SM_CXVSCROLL) - 2;
+    const int extra = room - total;
+    const int mapExtra = extra > 0 ? std::min(extra / 5, S(120)) : 0;
+    const int typeExtra = extra > 0 ? std::min(extra / 5, S(90)) : 0;
+    ListView_SetColumnWidth(p->list, kColMap, S(base[kColMap]) + mapExtra);
+    ListView_SetColumnWidth(p->list, kColType, S(base[kColType]) + typeExtra);
+    const int nameWidth = S(base[kColName]) + extra - mapExtra - typeExtra;
+    ListView_SetColumnWidth(p->list, kColName, std::max(nameWidth, S(160)));
     InvalidateRect(p->hwnd, nullptr, TRUE);
 }
 
