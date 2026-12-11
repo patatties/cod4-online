@@ -77,7 +77,7 @@ HRESULT WINAPI hkEndScene(void* device) {
             if (steam::Ready()) text += L" · Steam";
             // CoD4x prints its own lines bottom right; ours then goes top right.
             const UINT vert = cod4x::Label().empty() ? DT_BOTTOM : DT_TOP;
-            if (vert == DT_TOP) r.top += 6;
+            if (vert == DT_TOP) r.top += 26;  // below the FPS counter
             reinterpret_cast<DrawTextFn>(VTable(g_font)[kFontDrawTextW])(
                 g_font, nullptr, text.c_str(), -1, &r, DT_RIGHT | vert | DT_SINGLELINE | DT_NOCLIP, 0x99C8C8C8);
             std::wstring notice = steam::Notice();
