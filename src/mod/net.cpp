@@ -29,6 +29,12 @@ decltype(&::sendto) oSendto;
 decltype(&::recvfrom) oRecvfrom;
 decltype(&::select) oSelect;
 decltype(&::bind) oBind;
+decltype(&::WSAAsyncSelect) oWSAAsyncSelect;
+
+// Window notification the game asked for on its socket (if it uses WSAAsyncSelect).
+std::atomic<HWND> g_notifyWnd{nullptr};
+std::atomic<UINT> g_notifyMsg{0};
+std::atomic<SOCKET> g_notifySocket{INVALID_SOCKET};
 
 std::atomic<SOCKET> g_gameSocket{INVALID_SOCKET};
 std::atomic<uint16_t> g_gamePort{0};
@@ -181,6 +187,15 @@ int WSAAPI hkBind(SOCKET s, const sockaddr* addr, int namelen) {
     return r;
 }
 
+int WSAAPI hkWSAAsyncSelect(SOCKET s, HWND wnd, u_int msg, long events) {
+    if (events & FD_READ) {
+        g_notifySocket = s;
+        g_notifyWnd = wnd;
+        g_notifyMsg = msg;
+    }
+    return oWSAAsyncSelect(s, wnd, msg, events);
+}
+
 }  // namespace
 
 bool Install() {
@@ -192,7 +207,17 @@ bool Install() {
                            reinterpret_cast<LPVOID*>(&oSelect)) == MH_OK;
     ok &= MH_CreateHookApi(L"ws2_32", "bind", reinterpret_cast<LPVOID>(&hkBind), reinterpret_cast<LPVOID*>(&oBind)) ==
           MH_OK;
+    ok &= MH_CreateHookApi(L"ws2_32", "WSAAsyncSelect", reinterpret_cast<LPVOID>(&hkWSAAsyncSelect),
+                           reinterpret_cast<LPVOID*>(&oWSAAsyncSelect)) == MH_OK;
     if (!ok) util::Log(L"mod", "net: winsock-hooks deels mislukt");
+    // iw3mp.exe imports WSOCK32; its functions normally forward to WS2_32 (and so hit these hooks).
+    HMODULE ws1 = LoadLibraryW(L"wsock32.dll");
+    HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
+    const char* names[] = {"sendto", "recvfrom", "select", "bind", "WSAAsyncSelect"};
+    for (const char* n : names) {
+        bool same = ws1 && ws2 && GetProcAddress(ws1, n) == GetProcAddress(ws2, n);
+        if (!same) util::Log(L"mod", std::string("net: wsock32!") + n + " wordt NIET doorgestuurd naar ws2_32");
+    }
     return ok;
 }
 
@@ -225,6 +250,9 @@ void Deliver(uint64_t fromSteamId, uint16_t srcPort, uint16_t dstPort, const uin
     Packet p{VirtualIpFor(fromSteamId), srcPort, std::vector<uint8_t>(data, data + size)};
     std::lock_guard<std::mutex> lock(g_queueLock);
     if (g_queue.size() < 4096) g_queue.push_back(std::move(p));
+    // Games that wait for FD_READ window messages need a nudge for packets they did not get from the OS.
+    if (g_notifyWnd && g_notifySocket == g_gameSocket)
+        PostMessageW(g_notifyWnd, g_notifyMsg, static_cast<WPARAM>(g_notifySocket.load()), FD_READ);
 }
 
 void SetSteamHosts(const std::vector<Host>& hosts) {
