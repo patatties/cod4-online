@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -30,6 +31,85 @@ bool Patch(uintptr_t at, const unsigned char* expect, size_t n, const unsigned c
 
 }  // namespace
 
+// ---- mouse clicks on menu items outside the menu's own rect ------------------------------
+// Menu_HandleKey (0x550f10) treats a mouse click as "out of bounds" when the cursor is not
+// inside the menu's rect, and then never hands it to the focused item. On screens wider
+// than 16:9 (3440x1440 and other ultrawides) the Create a Class buttons sit outside that
+// rect: hovering focuses them, but a click does nothing (Enter still works). We replace the
+// rect test there with one that also counts the menu's visible items as "inside".
+namespace {
+
+constexpr uintptr_t kRectContainsPoint = 0x54BB10;  // eax=localClient, edx=rect, push y, push x
+constexpr uintptr_t kMenuRectTestCall = 0x551059;   // call Rect_ContainsPoint(&menu->rect)
+
+}  // namespace
+}  // namespace patches
+
+extern "C" {
+// cdecl bridge to the game's register-based Rect_ContainsPoint.
+int __cdecl cod4o_RectContains(int localClient, const void* rect, float x, float y);
+int __cdecl cod4o_MenuOrItemContains(int localClient, const unsigned char* rect, float x, float y);
+void cod4o_MenuRectTest();
+}
+
+__asm__(
+    ".text\n"
+    ".globl _cod4o_RectContains\n"
+    "_cod4o_RectContains:\n"
+    "  movl 4(%esp), %eax\n"
+    "  movl 8(%esp), %edx\n"
+    "  pushl 16(%esp)\n"   // y
+    "  pushl 16(%esp)\n"   // x
+    "  movl $0x54BB10, %ecx\n"
+    "  call *%ecx\n"
+    "  addl $8, %esp\n"
+    "  ret\n"
+    // Called in place of Rect_ContainsPoint: same registers and stack, caller pops x and y.
+    ".globl _cod4o_MenuRectTest\n"
+    "_cod4o_MenuRectTest:\n"
+    "  pushl 8(%esp)\n"    // y
+    "  pushl 8(%esp)\n"    // x
+    "  pushl %edx\n"       // rect
+    "  pushl %eax\n"       // localClient
+    "  call _cod4o_MenuOrItemContains\n"
+    "  addl $16, %esp\n"
+    "  ret\n");
+
+// rect is &menu->window.rect (menu + 4). Item layout as used by the game at 0x554e50:
+// menu+0xa4 item count, menu+0x118 item pointers; item+4 rect, item+0x4c flags
+// (0x100000 = decoration), item+0x50+lc*4 dynamic flags (0x4004 = visible).
+extern "C" int __cdecl cod4o_MenuOrItemContains(int lc, const unsigned char* rect, float x, float y) {
+    if (cod4o_RectContains(lc, rect, x, y)) return 1;
+    if (lc < 0 || lc > 3) return 0;
+    const unsigned char* menu = rect - 4;
+    int count = *reinterpret_cast<const int*>(menu + 0xA4);
+    auto* const* items = *reinterpret_cast<const unsigned char* const* const*>(menu + 0x118);
+    if (!items || count <= 0 || count > 512) return 0;
+    for (int i = 0; i < count; ++i) {
+        const unsigned char* item = items[i];
+        if (!item) continue;
+        if (!(*reinterpret_cast<const unsigned*>(item + 0x50 + lc * 4) & 0x4004)) continue;
+        if (*reinterpret_cast<const unsigned*>(item + 0x4C) & 0x100000) continue;
+        if (cod4o_RectContains(lc, item + 4, x, y)) return 1;
+    }
+    return 0;
+}
+
+namespace patches {
+namespace {
+
+bool PatchCall(uintptr_t at, uintptr_t expectTarget, void* newTarget, const char* what) {
+    unsigned char expect[5] = {0xE8};
+    int32_t rel = static_cast<int32_t>(expectTarget - (at + 5));
+    std::memcpy(expect + 1, &rel, 4);
+    unsigned char with[5] = {0xE8};
+    rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(newTarget) - (at + 5));
+    std::memcpy(with + 1, &rel, 4);
+    return Patch(at, expect, 5, with, 5, what);
+}
+
+}  // namespace
+
 void Apply() {
     // PunkBuster no longer exists. Skip the "MPUI_NOPUNKBUSTER" popup and console error when
     // its client/server init fails; PunkBuster simply stays off, as when the init failed before.
@@ -45,6 +125,9 @@ void Apply() {
     } else {
         util::Log(L"mod", "PunkBuster-patch overgeslagen: onbekende iw3mp.exe");
     }
+
+    PatchCall(kMenuRectTestCall, kRectContainsPoint, reinterpret_cast<void*>(&cod4o_MenuRectTest),
+              "muisklik op menu-items buiten het menuvak (ultrawide, Create a Class)");
 }
 
 }  // namespace patches
